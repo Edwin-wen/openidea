@@ -262,9 +262,6 @@ fn settings_set_now(
 ) -> IdeResult<Settings> {
     let applied = ide_host::ops::project::set_settings(&state.host, window, scope, key, value)?;
     ide_host::ops::project::apply_setting(&state.host, window, key);
-    if key == "toolDownloads" || key.starts_with("toolDownloads.") {
-        state.plugins.set_downloads(state.host.global_settings.effective().tool_downloads);
-    }
     if key == "debugger" || key == "debugger.builtInServerPort" {
         let port = state.host.global_settings.effective().debugger.built_in_server_port;
         state.built_in_server.apply(state.app.clone(), state.host.clone(), port);
@@ -428,16 +425,6 @@ pub async fn settings_read_jetbrains(path: PathBuf) -> IdeResult<ide_workspace::
         .map_err(|e| IdeError::internal(e.to_string()))?
 }
 
-/// The settings folders of the JetBrains IDEs installed for this user, to import from.
-#[desktop_command(trust = always)]
-#[tauri::command]
-#[specta::specta]
-pub async fn settings_list_jetbrains_ides() -> IdeResult<Vec<ide_host::plugins::intellij::InstalledIdeSettings>> {
-    tauri::async_runtime::spawn_blocking(|| Ok(ide_host::plugins::intellij::installed_ide_settings()))
-        .await
-        .map_err(|e| IdeError::internal(e.to_string()))?
-}
-
 /// Import Recent Projects from JetBrains IDE: merges the recent projects and project groups of the IDE
 /// whose settings folder is `path` (nothing when it has none); `dry_run` only counts them.
 #[desktop_command(trust = always)]
@@ -520,9 +507,6 @@ pub fn log_frontend(level: LogLevel, message: String) {
 pub(crate) async fn project_trust_set(window: Window, path: PathBuf, trusted: bool, folder: bool) -> IdeResult<()> {
     let state = window.state::<AppState>();
     state.host.set_project_trust(&path, trusted, folder).await?;
-    if !trusted {
-        state.plugins.restrict_project(&dunce::canonicalize(&path).unwrap_or(path));
-    }
     Ok(())
 }
 
@@ -538,9 +522,6 @@ pub(crate) async fn project_trust_remove_location(window: Window, path: PathBuf)
     let state = window.state::<AppState>();
     state.trust.remove_location(&path)?;
     state.host.refresh_project_trust().await?;
-    for project in state.host.projects().into_iter().filter(|p| !p.is_trusted()) {
-        state.plugins.restrict_project(&project.root);
-    }
     Ok(())
 }
 
@@ -571,7 +552,6 @@ ide_command::desktop_domain!(
     settings_sync_now,
     settings_sync_has_local_changes,
     settings_sync_test_connection,
-    settings_list_jetbrains_ides,
     settings_read_jetbrains,
     xcode_app_icon,
 );

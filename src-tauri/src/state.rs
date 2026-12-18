@@ -18,8 +18,6 @@ pub struct AppState {
     pub startup: Startup,
     pub updates: crate::updates::Updates,
     pub recent: RecentProjects,
-    /// Plugins (`ide_host::plugins`), shared by all windows.
-    pub plugins: Arc<ide_host::plugins::PluginHost>,
     /// Credential prompts of `ssh` / `git` child processes (`None` if it failed to start).
     pub askpass: Option<ide_ssh::askpass::AskpassServer>,
     /// Remote development connections, by window label.
@@ -136,8 +134,6 @@ impl AppState {
         })
         .with_local_desktop()
         .with_local_database_tunnels()
-        .with_subversion(true)
-        .with_vcs_provider(ide_host::ops::vcs::p4::provider())
         .with_global_sink(global_sink.clone())
         .shared();
         let announce = global_sink.clone();
@@ -154,7 +150,6 @@ impl AppState {
             updates: Default::default(),
             askpass,
             sink: global_sink,
-            plugins: crate::commands::plugin::create_host(&app, &data_dir, &host)?,
             remote_dev: crate::remote_dev::Connections::default(),
             iroh: Arc::new(crate::remote_iroh::RemoteIroh::new(&config_dir, &data_dir)),
             mobile,

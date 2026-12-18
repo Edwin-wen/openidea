@@ -56,7 +56,6 @@ import { useContributions } from "@/workbench/contributions";
 import { parseIcls, SchemeParseError, importScheme, deleteScheme, exportIcls } from "@/platform/icls";
 import { tx, txPart, useTx } from "@/platform/i18n";
 import { selectPage } from "../../model/staging";
-import { usePlugins } from "@/features/plugins/store";
 import { useContributedSchemes } from "@/platform/themes";
 import { schemeSelectOptions } from "@/workbench/theme";
 
@@ -2051,10 +2050,6 @@ export function ColorSchemePage({
     crossPageReveal = null;
   });
   const id = effectiveScheme(scheme, undefined, customs);
-  // A scheme that follows the IDE theme shows a plugin theme's colours, as the editor does (`schemeCss`).
-  const pluginTheme = usePlugins((s) => s.activeTheme);
-  const followed = pluginTheme && id !== scheme ? pluginTheme.theme : undefined;
-  const themeTokens = followed?.tokens;
   const mine = overrides?.[id];
   /** Keys of every group containing an overridden attribute, so the blue marks the path to the root. */
   const modifiedKeys = useMemo(() => {
@@ -2073,18 +2068,18 @@ export function ColorSchemePage({
   const attr = ATTRIBUTES.find((a) => a.id === selected);
   const language = attr?.language;
   const inherited = useMemo(
-    () => (attr ? resolvedAttribute(id, attr.id, customs, redGreen, themeTokens, mine) : {}),
-    [id, attr, customs, redGreen, themeTokens, mine],
+    () => (attr ? resolvedAttribute(id, attr.id, customs, redGreen, undefined, mine) : {}),
+    [id, attr, customs, redGreen, mine],
   );
   const vars = useMemo(() => {
     const next = {
-      ...previewVars(id, mine, customs, language, redGreen, themeTokens),
+      ...previewVars(id, mine, customs, language, redGreen, undefined),
       ...fontWeightVars(weight, boldFontWeight),
     } as CSSProperties & Record<string, string>;
     // Console preview sits on the console background, not the editor surface.
     if (scopes[0] === "Console Colors" && next["--bg-console"]) next["--bg-editor"] = next["--bg-console"];
     return next;
-  }, [id, mine, customs, language, weight, boldFontWeight, scopes, redGreen, themeTokens]);
+  }, [id, mine, customs, language, weight, boldFontWeight, scopes, redGreen]);
   // The attribute list and its controls sit on the UI's surface: they take the scheme's editor
   // tokens, not its UI ones (`--fg-strong`, `--bg-app`, `--border-*`), which a scheme other than
   // the theme's own would turn into unreadable text on the theme's background.
@@ -2092,13 +2087,13 @@ export function ColorSchemePage({
     () =>
       ({
         ...Object.fromEntries(
-          Object.entries(previewVars(id, mine, customs, undefined, redGreen, themeTokens)).filter(
+          Object.entries(previewVars(id, mine, customs, undefined, redGreen, undefined)).filter(
             ([key]) => !/^--(?:fg|bg|border)-(?!editor)/.test(key),
           ),
         ),
         ...fontWeightVars(weight, boldFontWeight),
       }) as CSSProperties,
-    [id, mine, customs, weight, boldFontWeight, redGreen, themeTokens],
+    [id, mine, customs, weight, boldFontWeight, redGreen],
   );
   const update = (attrId: string, v: TextAttributesOverride | undefined) => {
     const next: Overrides = { ...(overrides ?? {}) };
@@ -2260,7 +2255,7 @@ export function ColorSchemePage({
       {scheme === "theme-default" && (
         <div
           className={styles.note}
-        >{tx`Follows the IDE theme: currently ${txPart(followed?.name ?? schemeName)}.`}</div>
+        >{tx`Follows the IDE theme: currently ${txPart(schemeName)}.`}</div>
       )}
       {redGreen && (id === "dark" || id === "light") && (
         <div className={styles.note}>

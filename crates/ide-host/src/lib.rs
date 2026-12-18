@@ -24,12 +24,10 @@ mod kotlin_bridge;
 pub mod mcp;
 pub mod menu;
 mod metals;
-pub mod notebook;
 pub mod ops;
 #[cfg(unix)]
 pub mod phones;
 mod phpstan;
-pub mod plugins;
 mod project;
 mod proxy;
 mod python_move;
@@ -40,7 +38,6 @@ pub mod rpc;
 pub mod settings_webdav;
 pub mod shell_env;
 pub(crate) mod singleflight;
-pub mod svn;
 pub mod swarm_machines;
 mod swiftlint;
 pub mod trust;
@@ -112,11 +109,8 @@ pub struct Host {
     local_database_tunnels: bool,
     /// Finders of non-Git working copies ([`Host::with_vcs_provider`]); Git is built in.
     pub(crate) vcs_providers: Vec<Arc<dyn ide_vcs::BackendProvider>>,
-    /// Subversion is on ([`Host::with_subversion`]); `Some(true)` shows svn's prompts in dialogs.
-    pub(crate) subversion: Option<bool>,
     pub(crate) mcp_executable: Arc<RwLock<Option<PathBuf>>>,
     pub mcp: mcp::McpService,
-    plugin_host: Arc<RwLock<std::sync::Weak<plugins::PluginHost>>>,
     /// This host, when it was made [`shared`](Self::shared): what project watchers reach it through.
     pub(crate) this: std::sync::Weak<Host>,
     /// Every `Diagnostics` event the host ever emitted, per file and producer:
@@ -212,7 +206,6 @@ struct DetachedClose {
 }
 
 struct ShutdownWork {
-    notebooks: Vec<Arc<notebook::NotebookService>>,
     bridges: Vec<Arc<kotlin_bridge::KotlinBridge>>,
     lsp: Option<Arc<ide_lsp::LspManager>>,
     debug: Option<(Arc<ide_dap::DebugManager>, String, Option<std::path::PathBuf>)>,
@@ -294,14 +287,6 @@ impl Host {
         self
     }
 
-    /// Adds Subversion: every project gets its own svn settings ([`svn`]) and finds its
-    /// working copies. `prompts` routes svn's login and certificate prompts to the project's
-    /// window (the desktop app, which answers them with `ssh_askpass_answer`).
-    pub fn with_subversion(mut self, prompts: bool) -> Self {
-        self.subversion = Some(prompts);
-        self
-    }
-
     /// Sets the global event sink used for app-wide background task updates.
     pub fn with_global_sink(self, sink: SharedSink) -> Self {
         self.clone_tasks.set_sink(sink);
@@ -346,12 +331,10 @@ impl Host {
         let automations = automations::AutomationService::new(&data_dir, boot_override);
         let global_sink = (sink_for)("main");
         let host = Self {
-            plugin_host: Arc::default(),
             this: std::sync::Weak::new(),
             local_desktop: false,
             local_database_tunnels: false,
             vcs_providers: Vec::new(),
-            subversion: None,
             mcp_executable: Arc::default(),
             mcp: Default::default(),
             diagnostics,
@@ -439,28 +422,9 @@ impl Host {
         self.syntax.get_or_init(|| Arc::new(Syntax::new())).clone()
     }
 
-    /// Plugin languages or the servers they may start changed (they are part
-    /// of [`Self::languages`] and every project's fork): open documents are
-    /// detected again and language servers follow their new configuration.
-    pub fn plugin_languages_changed(&self) {
-        for project in self.projects() {
-            project.documents.redetect_languages();
-            let lsp = project.lsp.clone();
-            self.runtime.spawn(async move { lsp.reconfigure().await });
-        }
-    }
-
     /// Publishes the executable of the running built-in MCP service (`None` while it is off).
     pub fn set_mcp_executable(&self, executable: Option<PathBuf>) {
         *self.mcp_executable.write() = executable;
-    }
-
-    /// Associates the plugin runtime that executes this host's project operations.
-    pub fn set_plugin_host(&self, plugins: &Arc<plugins::PluginHost>) {
-        *self.plugin_host.write() = Arc::downgrade(plugins);
-    }
-    pub(crate) fn plugin_host(&self) -> Option<Arc<plugins::PluginHost>> {
-        self.plugin_host.read().upgrade()
     }
 
     /// Every open project (all windows), once each.
@@ -635,15 +599,7 @@ impl Host {
             *carried = project.documents.untitled_buffers();
         }
         project.closed.cancel();
-        if let Some(plugins) = self.plugin_host() {
-            if self.windows_for_root(&project.root).is_empty() {
-                plugins.project_closed(&project.root, window);
-            } else {
-                plugins.forget_client(window);
-            }
-        }
         project.files_events_active.store(false, std::sync::atomic::Ordering::Release);
-        project.plugin_diagnostics.close();
         // A project served without a window shares its files with a window whose root lies
         // around or below its own: their diagnostics stay.
         let background = mcp::BackgroundProjects::is_key(window);
@@ -655,10 +611,6 @@ impl Host {
         // must not answer for files whose project is gone.
         if !shared {
             self.diagnostics.forget_root(&project.root);
-        }
-        if let Some(plugins) = plugins::editor_plugin_host() {
-            plugins.invalidate_client_navigation(&project.root, Some(window), None);
-            plugins.set_active_file(window, None, None);
         }
         if !project.light {
             self.environment.project_closed();
@@ -684,7 +636,6 @@ impl Host {
         project.flutter.stop();
         project.devtools.stop();
         project.widget_preview.stop();
-        project.notebooks.stop_admission();
         // Detach runs and terminals synchronously so a new project opened in the same window
         // never collides with them, then terminate them and shut down agents on the background thread.
         let processes = self.processes.detach_project_kills(&project.root);
@@ -702,7 +653,6 @@ impl Host {
             vec![project.agents.clone()]
         };
         let handle = self.spawn_project_shutdown(ShutdownWork {
-            notebooks: vec![project.notebooks.clone()],
             bridges: project.kotlin_bridge.iter().cloned().collect(),
             lsp: Some(project.lsp.clone()),
             // Debug sessions under the root belong to windows: a project served without one starts none.
@@ -719,19 +669,7 @@ impl Host {
     /// `window` stops showing `project`, which stays open in its other windows: what the window
     /// watched stops reaching it, what it started keeps running.
     fn leave_project(&self, window: &str, project: &Project) {
-        if let Some(plugins) = self.plugin_host() {
-            plugins.forget_client(window);
-        }
-        if let Some(plugins) = plugins::editor_plugin_host() {
-            plugins.invalidate_client_navigation(&project.root, Some(window), None);
-            plugins.set_active_file(window, None, None);
-        }
         self.terminals.drop_viewer(window);
-        // A disappearing window may not have closed its individual notebook tabs.
-        let (notebooks, views, leaving) = (project.notebooks.clone(), project.views.clone(), window.to_owned());
-        self.runtime.spawn(async move {
-            notebooks.close_window(&leaving, &views).await;
-        });
         // What the window started for itself (a plugin's PTYs) ends with its view.
         let own = self.terminals.detach_key(window);
         if !own.is_empty() {
@@ -757,9 +695,6 @@ impl Host {
     fn spawn_project_shutdown(&self, work: ShutdownWork) -> std::thread::JoinHandle<()> {
         for bridge in &work.bridges {
             bridge.stop();
-        }
-        for service in &work.notebooks {
-            service.stop_admission();
         }
         let runtime = self.runtime.clone();
         std::thread::spawn(move || {
@@ -791,9 +726,6 @@ impl Host {
             runtime.block_on(async move {
                 for bridge in work.bridges {
                     bridge.shutdown().await;
-                }
-                for service in work.notebooks {
-                    service.shutdown().await;
                 }
                 if let Some(lsp) = work.lsp {
                     lsp.shutdown_all().await;
@@ -882,7 +814,6 @@ impl Host {
         let mut pending: Vec<_> = self.closing.lock().drain(..).map(|entry| entry.handle).collect();
         if !projects.is_empty() {
             pending.push(self.spawn_project_shutdown(ShutdownWork {
-                notebooks: projects.iter().map(|project| project.notebooks.clone()).collect(),
                 bridges: projects.iter().filter_map(|project| project.kotlin_bridge.clone()).collect(),
                 lsp: None,
                 debug: None,
@@ -1012,7 +943,6 @@ impl Host {
             project.widget_preview.kill();
         }
         for project in &projects {
-            project.plugin_diagnostics.close();
             if let Some(bridge) = &project.kotlin_bridge {
                 bridge.stop();
             }
@@ -1026,7 +956,6 @@ impl Host {
                 watch.stop();
             }
             project.documents.clear_workspace_edit_history();
-            project.notebooks.stop_admission();
             let reason = *self.agent_shutdown_reason.lock();
             project.agents.shutdown_with(reason);
         }
@@ -1043,7 +972,6 @@ impl Host {
                 if let Some(bridge) = &project.kotlin_bridge {
                     bridge.shutdown().await;
                 }
-                project.notebooks.shutdown().await;
             }
         };
         let stop_language_servers = async {

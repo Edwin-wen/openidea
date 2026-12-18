@@ -7,7 +7,7 @@ import { getIndentation } from "@codemirror/language";
 import { highlightTree, tagHighlighter, tags as t } from "@lezer/highlight";
 import { TreeFragment } from "@lezer/common";
 import { registerLanguageMode } from "@/editor/api";
-import { httpLanguage, httpLanguageDescription } from "@/features/http-client/language";
+import { httpLanguage, httpLanguageDescription } from "./http";
 import { logWarning, rustMacro, rustSelf } from "./highlight";
 import { commentTokens, fencedCodeMode, findLanguageDescription, loadSupport } from "./languages";
 

@@ -17,7 +17,7 @@ import {
   type ChainTag,
   type ChangeNode,
 } from "./changes";
-import { currentRepoRoot, repoOf, statusOf, vcsKindOf } from "./store";
+import { currentRepoRoot, statusOf, vcsKindOf } from "./store";
 import { repositoryPath } from "./repositoryPaths";
 import { stagingAreaOn } from "./staging";
 import { stagingVersions } from "./stagingVersions";
@@ -471,17 +471,11 @@ const agentBases = new WeakMap<DiffSide, { path: string; text: Promise<string | 
 
 export async function readDiffSide(path: string, side: DiffSide): Promise<string | null> {
   switch (side.type) {
-    case "rev":
-      if (side.svn) return call(commands.svnRepositoryFileAt(side.svn.repo, side.svn.path, side.rev));
-      return call(commands.vcsFileAt(side.path ?? path, side.rev));
+  case "rev":
+    return call(commands.vcsFileAt(side.path ?? path, side.rev));
     case "worktree": {
       const text = await readWorkingText(path);
-      // A working copy's folder (a row for its properties) has no text on disk: its side is
-      // its properties, as the working copy reads them.
-      if (text === null && vcsKindOf(repoOf(path)) !== "git") {
-        return call(commands.vcsFileAt(path, "WT")).catch(() => null);
-      }
-      return text;
+    return text;
     }
     case "file":
       return readWorkingText(side.path);

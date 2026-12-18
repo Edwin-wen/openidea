@@ -2,7 +2,6 @@
  * JetBrains plugins (`installed.txt`, `disabled_plugins.txt`) → OpenIDEA: the marketplace
  * plugins that do the same job, offered for install, and IdeaVim as the built-in Vim emulation.
  */
-import type { MarketPlugin } from "@/bindings";
 
 /** JetBrains plugin id → the OpenIDEA marketplace plugin that does the same job. */
 export const JETBRAINS_PLUGINS: Readonly<Record<string, string>> = {
@@ -42,13 +41,6 @@ export interface JetBrainsPluginsImport {
   candidates: [string, string][];
 }
 
-export interface PluginSuggestions {
-  /** Marketplace plugins to offer, not installed here yet. */
-  install: { id: string; name: string }[];
-  /** JetBrains ids whose counterpart the marketplace does not list, or not for this version. */
-  unavailable: string[];
-}
-
 const ids = (text: string | undefined) =>
   (text ?? "")
     .split(/\r?\n/)
@@ -68,21 +60,6 @@ export function planJetBrainsPlugins(installed: string | undefined, disabledText
     else if (!target) out.unmapped.push(id);
     else if (off) out.disabled.push(id);
     else out.candidates.push([id, target]);
-  }
-  return out;
-}
-
-/** The candidates the marketplace lists for this version and that are not installed yet. */
-export function suggestPlugins(
-  candidates: readonly [string, string][],
-  market: readonly MarketPlugin[],
-): PluginSuggestions {
-  const byId = new Map(market.map((m) => [m.id, m]));
-  const out: PluginSuggestions = { install: [], unavailable: [] };
-  for (const [jetbrains, id] of candidates) {
-    const entry = byId.get(id);
-    if (!entry?.compatible) out.unavailable.push(jetbrains);
-    else if (!entry.installed) out.install.push({ id, name: entry.name });
   }
   return out;
 }

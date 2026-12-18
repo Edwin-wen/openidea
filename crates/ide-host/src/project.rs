@@ -73,7 +73,6 @@ pub struct Project {
     pub languages: Arc<LanguageRegistry>,
     pub settings: Arc<SettingsStore>,
     pub documents: Arc<Documents>,
-    pub(crate) plugin_diagnostics: Arc<crate::plugins::diagnostics::Diagnostics>,
     pub history: Arc<LocalHistory>,
     /// Android resource files parsed by earlier queries; empty without Android modules.
     pub(crate) android_resources: Mutex<ide_build::android_resources::ResourceIndex>,
@@ -99,9 +98,6 @@ pub struct Project {
     /// it cannot read), with the marker's time then: saving files there does not scan again
     /// until the marker or the svn settings change.
     unresolved_markers: Arc<Mutex<HashMap<PathBuf, Option<std::time::SystemTime>>>>,
-    /// How svn runs for this project (Settings › Version Control › Subversion, its prompts);
-    /// `None` without Subversion support.
-    pub svn: Option<Arc<ide_svn::SvnContext>>,
     /// Explicitly opened external logs remain read-only and outside project indexing.
     pub(crate) external_log_repos: RwLock<Vec<Arc<Repo>>>,
     /// Incrementally maintained syntax trees of the open documents.
@@ -134,18 +130,9 @@ pub struct Project {
     /// What the last builds reported, for the next ones to replace.
     pub(crate) build_problems: Arc<crate::build_problems::BuildProblems>,
     /// The completion only some plugins asked to complete again ([`crate::ops::lsp::lsp_completion`]).
-    pub(crate) completion_session: Mutex<Option<crate::ops::lsp::CompletionSession>>,
     pub(crate) starter_session: Mutex<Option<crate::ops::build::StarterSession>>,
-    /// Database tool window: data sources and their connections.
-    pub db: Arc<ide_db::DbManager>,
-    /// HTTP Client responses (IDEA's `.idea/httpRequests`), in the app data dir.
-    pub http_history: Arc<ide_http::History>,
-    /// Session variables from `client.global.set` in `.http` response handlers.
-    pub http_globals: Arc<Mutex<std::collections::HashMap<String, String>>>,
     /// Coding agent tasks (Agents tool window).
     pub agents: Arc<ide_agent::AgentManager>,
-    /// Native notebooks and owned kernels, scoped to this project incarnation.
-    pub notebooks: Arc<crate::notebook::NotebookService>,
     /// The connection to the Unity Editor; polled once the UI first asks for its state.
     pub(crate) unity_editor: Arc<UnityEditor>,
     /// The Unity Editor's com.unity.pipeline service; polled once the UI first asks for its state.
@@ -172,10 +159,6 @@ pub struct Project {
     pub(crate) _scratch_watcher: Option<Watcher>,
     /// Git metadata of repositories whose git directory lies outside the project folder.
     pub(crate) git_metadata: Option<Arc<ide_vcs::MetadataWatch>>,
-    /// Picks up data sources edited on disk outside the Database tool window.
-    _db_sources_watch: Option<ide_db::SourcesWatch>,
-    /// The Plots tool window's folder watch, started by the first Python run ([`crate::ops::plots`]).
-    pub(crate) plots_watch: Mutex<Option<notify::RecommendedWatcher>>,
     /// Coalesces overlapping `run_configs` detections for this project.
     pub(crate) run_configs_flight: Arc<RunConfigsFlight>,
     /// Coalesces overlapping full `vcs_status` walks for this project.
@@ -414,10 +397,7 @@ impl Host {
         mark("roots");
 
         // The project's own registry: File Types associations may be project-scoped.
-        let languages = Arc::new(match self.plugin_host() {
-            Some(plugins) => plugins.project_languages(&self.languages, &root),
-            None => self.languages.fork(),
-        });
+        let languages = Arc::new(self.languages.fork());
         languages.set_file_types(FileTypes::from_settings(&settings.effective().files, Some(&root)));
         let framework_roots: FrameworkRoots = Arc::new(RwLock::new(language_server_roots(&root, extra_roots.clone())));
         let documents = documents(&sink, &languages, Some(&root), &framework_roots);
@@ -446,7 +426,6 @@ impl Host {
         mark("index");
         let lsp = LspManager::new(root.clone(), languages.clone(), sink.clone());
         lsp.set_java_build_coordinator(self.java_build_coordinator.clone());
-        crate::plugins::injections::configure_lsp(&lsp);
         lsp.set_execution_allowed(trusted.load(Ordering::Acquire));
         lsp.set_content_roots(language_server_roots(&root, extra_roots.clone()));
         lsp.set_java_build_exclusions(&excludes);
@@ -796,15 +775,7 @@ impl Host {
         documents.add_observer(tsc_watch.clone());
         let repos = Arc::new(RwLock::new(Repos::enclosing(&root)?));
         let backends: Arc<RwLock<Vec<Arc<dyn Backend>>>> = Arc::default();
-        // Subversion's settings and prompts belong to this project (and its window).
-        let svn = self.subversion.map(|prompts| crate::svn::context(&sink, prompts));
-        if let Some(ctx) = &svn {
-            ctx.set_settings(crate::svn::settings(&settings.read_effective(|s| s.vcs.svn.clone())));
-        }
         let mut providers = self.vcs_providers.clone();
-        if let Some(ctx) = &svn {
-            providers.push(Arc::new(ide_svn::Provider::new(ctx.clone())));
-        }
         let vcs_providers: Arc<[Arc<dyn BackendProvider>]> = providers.into();
         let backend_scan: Arc<Mutex<()>> = Arc::default();
         let repos_retried: Arc<AtomicBool> = Arc::default();
@@ -916,10 +887,6 @@ impl Host {
                     // Dropped events: an open file's own may be among them.
                     if let Some(scope) = &batch.rescan {
                         documents.on_events_dropped(|path| scope.covers_file(path));
-                    }
-                    if let Some(plugins) = crate::plugins::editor_plugin_host() {
-                        plugins.invalidate_endpoints(&root, &[changed.clone(), batch.removed.clone()].concat());
-                        plugins.post_files_changed(&window, &root, &files_events_active, batch);
                     }
                     // A framework's root marker (`angular.json`) created or deleted: its
                     // templates gain or lose their mode. Markers in `node_modules` only
@@ -1249,19 +1216,9 @@ impl Host {
         mark("git");
         tracing::info!("opened {} in window {window} in {} ms {laps:?}", root.display(), started.elapsed().as_millis());
 
-        let (db, http_history, agents) = self.project_services(&root, &project_key, &settings, &sink);
-        let db_sources_watch = db_sources_watch(&db, &sink, &self.runtime);
-        let notebooks = crate::notebook::NotebookService::new(
-            self.local_data_dir.join("notebook-runtime").join(uuid::Uuid::new_v4().to_string()),
-            sink.clone(),
-        );
-        notebooks.set_observer(Arc::new(NotebookLspObserver(lsp.clone())));
+        let agents = self.project_services(&root, &project_key, &settings, &sink);
         ide_agent::registry::maintain(crate::ops::agent::registry_paths(self));
-        let plugin_diagnostics =
-            crate::plugins::diagnostics::Diagnostics::new(sink.clone(), self.runtime.clone(), &documents, &root);
-        documents.add_observer(plugin_diagnostics.clone());
         let project = Arc::new(Project {
-            plugin_diagnostics,
             unity_editor,
             unity_pipeline,
             trusted,
@@ -1295,7 +1252,6 @@ impl Host {
             backend_scan,
             repos_retried,
             unresolved_markers,
-            svn,
             external_log_repos: RwLock::default(),
             structure: Arc::new(StructureService::new(syntax.clone())),
             syntax,
@@ -1309,13 +1265,8 @@ impl Host {
             java_launches: Default::default(),
             kotlin_debug_notices: Mutex::default(),
             build_problems: Arc::default(),
-            completion_session: Mutex::default(),
             starter_session: Mutex::default(),
-            db,
-            http_history,
-            http_globals: Arc::default(),
             agents,
-            notebooks,
             kotlin_bridge: Some(kotlin_bridge),
             phpstan: Some(phpstan),
             swiftlint: Some(swiftlint),
@@ -1325,8 +1276,6 @@ impl Host {
             lsp_watchers: Mutex::default(),
             _scratch_watcher: scratch_watcher,
             git_metadata,
-            _db_sources_watch: db_sources_watch,
-            plots_watch: Mutex::default(),
             run_configs_flight,
             vcs_status_flight,
             libraries_flight,
@@ -1436,27 +1385,16 @@ impl Host {
         Ok(OpenedProject { project, carried_untitled })
     }
 
-    /// Database connections, HTTP Client history and coding agents of the project at `root`.
+    /// Coding agents of the project at `root`.
     pub(crate) fn project_services(
         &self,
         root: &Path,
         project_key: &str,
         settings: &Arc<SettingsStore>,
         sink: &SharedSink,
-    ) -> (Arc<ide_db::DbManager>, Arc<ide_http::History>, Arc<ide_agent::AgentManager>) {
-        let db = Arc::new(
-            ide_db::DbManager::new(
-                root.to_path_buf(),
-                self.data_dir.join("db-passwords.json"),
-                self.data_dir.join("db-history.json"),
-                self.ssh.clone(),
-            )
-            .with_global_sources(self.data_dir.clone())
-            .with_local_external_tunnels(self.local_database_tunnels),
-        );
-        let http_history = Arc::new(ide_http::History::new(self.data_dir.join("http-history").join(project_key)));
+    ) -> Arc<ide_agent::AgentManager> {
         let agents = self.automations.take_or_build_project_agents(self, root, project_key, settings, sink);
-        (db, http_history, agents)
+        agents
     }
 
     pub(crate) fn create_agent_manager(
@@ -1500,19 +1438,6 @@ impl Host {
         {
             let settings = settings.clone();
             agents.set_security_hook(Arc::new(move || settings.effective().agent_security));
-        }
-        {
-            let plugin_host = self.plugin_host.clone();
-            agents.set_limits_changed_hook(Arc::new(move |provider| {
-                if let Some(plugins) = plugin_host.read().upgrade() {
-                    plugins.post_events(
-                        None,
-                        vec![ide_plugin::WorkbenchEvent::AgentLimitsChanged(ide_plugin::AgentLimitsChangedEvent {
-                            provider: provider.to_owned(),
-                        })],
-                    );
-                }
-            }));
         }
         {
             let settings = settings.clone();
@@ -1641,12 +1566,7 @@ impl Host {
         settings: &Arc<SettingsStore>,
         sink: &SharedSink,
     ) {
-        let mut providers = self.vcs_providers.clone();
-        // Reading status and BASE is local: svn never asks for a login here.
-        let svn = self.subversion.map(|_| crate::svn::context(sink, false));
-        if let Some(ctx) = &svn {
-            providers.push(Arc::new(ide_svn::Provider::new(ctx.clone())));
-        }
+        let providers = self.vcs_providers.clone();
         if providers.is_empty() {
             return;
         }
@@ -1654,9 +1574,6 @@ impl Host {
         agents.set_working_copy_hook(Arc::new(move |folder| {
             if !trust.window_trusted(folder).unwrap_or(false) {
                 return Ok(None);
-            }
-            if let Some(ctx) = &svn {
-                ctx.set_settings(crate::svn::settings(&settings.read_effective(|s| s.vcs.svn.clone())));
             }
             for provider in &providers {
                 if let Some(found) = provider.discover(folder)? {
@@ -1677,14 +1594,9 @@ impl Host {
         index: Option<std::sync::Weak<ProjectIndex>>,
     ) -> Box<ide_agent::SkillsPolicyFn> {
         let trust = self.trust.clone();
-        let plugin_host = self.plugin_host.read().clone();
         Box::new(move || {
             let layer = |scope| settings.layer(scope).agents.skills.clone();
             let workspace_trusted = trust.window_trusted(&root).unwrap_or(false);
-            let plugin_dirs = plugin_host
-                .upgrade()
-                .map(|plugins| plugins.skill_dirs(Some(&root), workspace_trusted))
-                .unwrap_or_default();
             let indexed_skill_files = index
                 .as_ref()
                 .and_then(std::sync::Weak::upgrade)
@@ -1695,7 +1607,7 @@ impl Host {
                 workspace: layer(ide_workspace::settings::SettingsScope::Project),
                 workspace_trusted,
                 workspace_roots: crate::ops::agent::workspace_skill_roots(&root),
-                plugin_dirs,
+                plugin_dirs: Vec::new(),
                 indexed_skill_files,
             }
         })
@@ -1771,18 +1683,10 @@ impl Host {
             }
         };
         let project_key = project_key(&dir);
-        let (db, http_history, agents) = self.project_services(&dir, &project_key, &settings, &sink);
-        let notebooks = crate::notebook::NotebookService::new(
-            self.local_data_dir.join("notebook-runtime").join(uuid::Uuid::new_v4().to_string()),
-            sink.clone(),
-        );
-        let plugin_diagnostics =
-            crate::plugins::diagnostics::Diagnostics::new(sink.clone(), self.runtime.clone(), &documents, &dir);
-        documents.add_observer(plugin_diagnostics.clone());
+        let agents = self.project_services(&dir, &project_key, &settings, &sink);
         let closed = CancellationToken::new();
         let trusted = Arc::new(AtomicBool::new(false));
         let project = Arc::new(Project {
-            plugin_diagnostics,
             unity_editor: UnityEditor::new(dir.clone(), sink.clone(), trusted.clone(), closed.clone()),
             unity_pipeline: UnityPipeline::new(dir.clone(), sink.clone(), trusted.clone(), closed.clone()),
             trusted,
@@ -1815,7 +1719,6 @@ impl Host {
             backend_scan: Arc::default(),
             repos_retried: Arc::default(),
             unresolved_markers: Arc::default(),
-            svn: None,
             external_log_repos: RwLock::default(),
             structure: Arc::new(StructureService::new(syntax.clone())),
             syntax,
@@ -1829,13 +1732,8 @@ impl Host {
             java_launches: Default::default(),
             kotlin_debug_notices: Mutex::default(),
             build_problems: Arc::default(),
-            completion_session: Mutex::default(),
             starter_session: Mutex::default(),
-            db,
-            http_history,
-            http_globals: Arc::default(),
             agents,
-            notebooks,
             kotlin_bridge: None,
             phpstan: None,
             swiftlint: None,
@@ -1845,8 +1743,6 @@ impl Host {
             lsp_watchers: Mutex::default(),
             _scratch_watcher: None,
             git_metadata: None,
-            _db_sources_watch: None,
-            plots_watch: Mutex::default(),
             run_configs_flight: Arc::default(),
             vcs_status_flight: Arc::default(),
             libraries_flight: Arc::default(),
@@ -2005,27 +1901,6 @@ fn framework_root(root: &Path, roots: &[PathBuf], path: &Path) -> PathBuf {
         .filter(|r| path.starts_with(r))
         .min_by_key(|r| r.components().count())
         .map_or_else(|| root.to_path_buf(), PathBuf::clone)
-}
-
-/// Data sources edited on disk outside the Database tool window (by hand, by a coding
-/// agent): connections made with the old settings close and the tree re-reads them,
-/// without reopening the project.
-fn db_sources_watch(
-    db: &Arc<ide_db::DbManager>,
-    sink: &SharedSink,
-    runtime: &tokio::runtime::Handle,
-) -> Option<ide_db::SourcesWatch> {
-    let (weak, sink, runtime) = (Arc::downgrade(db), sink.clone(), runtime.clone());
-    db.watch_sources(Box::new(move || {
-        let Some(db) = weak.upgrade() else { return };
-        let sink = sink.clone();
-        runtime.spawn(async move {
-            db.reconcile_sources().await;
-            sink.emit(IdeEvent::DbSourcesChanged);
-        });
-    }))
-    .inspect_err(|e| tracing::warn!("{}", e.message))
-    .ok()
 }
 
 fn light_watcher(
@@ -2325,7 +2200,6 @@ impl Project {
     /// Looks for the non-Git working copies again: they are found in a trusted project only,
     /// so trusting it (or restricting it) changes the answer.
     pub fn refresh_backends(&self) {
-        self.apply_svn_settings();
         self.unresolved_markers.lock().clear();
         let scan = BackendScan {
             backends: &self.backends,
@@ -2336,23 +2210,6 @@ impl Project {
         scan.run(&self.root, &self.settings, &self.sink, &self.build_cache_dir());
     }
 
-    /// Settings › Version Control › Subversion as this project has them, for its next svn
-    /// command. An untrusted project's own svn settings never run (as with its Git executable):
-    /// the global ones apply. Written only when they changed.
-    pub fn apply_svn_settings(&self) {
-        let Some(ctx) = &self.svn else { return };
-        let svn = if self.is_trusted() {
-            self.settings.read_effective(|s| s.vcs.svn.clone())
-        } else {
-            self.settings.layer(ide_workspace::settings::SettingsScope::Global).vcs.svn
-        };
-        let next = crate::svn::settings(&svn);
-        if ctx.settings() != next {
-            ctx.set_settings(next);
-            // Another svn may read the folders this one could not.
-            self.unresolved_markers.lock().clear();
-        }
-    }
 
     /// Tells the UI that what version control reports changed without a file event (a file
     /// was opened for edit).
@@ -2367,7 +2224,6 @@ impl Project {
         if !self.is_trusted() {
             return Vec::new();
         }
-        self.apply_svn_settings();
         let repos = self.repos.read();
         self.backends.read().iter().filter(|b| repos.at_root(b.root()).is_none()).cloned().collect()
     }
@@ -4128,25 +3984,6 @@ impl DocumentObserver for LspObserver {
     }
     fn closed(&self, doc: ide_core::DocId, _path: &Path) {
         self.0.did_close(doc);
-    }
-}
-
-/// Feeds the code cells of open notebooks to the Python language servers that sync notebooks.
-struct NotebookLspObserver(Arc<LspManager>);
-
-impl crate::notebook::NotebookObserver for NotebookLspObserver {
-    fn changed(&self, path: &Path, snapshot: &ide_notebook::NotebookSnapshot) {
-        let cells: Vec<ide_lsp::NotebookCell> = snapshot
-            .cells
-            .iter()
-            .filter(|c| c.cell_type == "code")
-            .map(|c| ide_lsp::NotebookCell { id: c.id.clone(), source: c.source.clone() })
-            .collect();
-        // Notebooks run Python kernels only.
-        self.0.sync_notebook(path, &LanguageId::new("python"), &cells);
-    }
-    fn closed(&self, path: &Path) {
-        self.0.close_notebook(path);
     }
 }
 

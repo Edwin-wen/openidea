@@ -339,12 +339,12 @@ export function installPerfProbe(): () => void {
       return { first: paths[0] ?? "", last: paths.at(-1) ?? "" };
     },
     async openConsoleSession(mode) {
-      const { openSampleConsoleSession } = await import("@/features/run/store");
-      return openSampleConsoleSession(mode);
+      void mode;
+      throw new Error("Run console has been removed");
     },
     async streamConsoleOutput(options) {
-      const { startSampleConsoleOutput } = await import("@/features/run/store");
-      return startSampleConsoleOutput(options);
+      void options;
+      throw new Error("Run console has been removed");
     },
     editorText: (from = 0, to) => activeEditor()?.view.state.doc.sliceString(from, to) ?? null,
     insertAfter(after, text) {

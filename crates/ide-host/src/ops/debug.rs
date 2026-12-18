@@ -18,10 +18,6 @@ use std::path::{Path, PathBuf};
 pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) -> IdeResult<DebugSessionId> {
     let project = host.project(window)?;
     project.require_trust()?;
-    let plugin_run = take_plugin_run(&mut config)?;
-    if let Some(run) = &plugin_run {
-        verify_plugin_run(host, window, run, Some(&config.adapter)).await?;
-    }
     let cancel = project.closed.child_token();
     let unity_pid = if config.adapter == "unity" {
         if config.request != "attach" {
@@ -71,23 +67,14 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
             config.cwd.as_deref(),
         );
         let conda = super::python::conda_prefix(&host.config_dir, &project, python.as_deref(), config.cwd.as_deref());
-        let plots = super::plots::prepare(host, &project).await;
-        // The debuggee inherits the IDE's environment as a run started in its folder does.
-        let dir = config.cwd.as_deref().map(|c| c.to_path_buf()).unwrap_or_else(|| project.root.clone());
         super::python::prepare_debug(
             &mut config,
             &paths,
-            plots.as_ref().map(|p| (p, dir.as_path())),
             conda.as_deref(),
         )?;
     }
     let label = window;
     let mut window_sink = host.window_sink(label);
-    if let (Ok(project), Some(plugins)) = (host.project(label), host.plugin_host())
-        && project.require_trust().is_ok()
-    {
-        window_sink = plugins.wrap_debug_output_sink(label, None, window_sink);
-    }
     let (sink, flush_output) = output::coalescing_sink(window_sink);
     let owner = SessionOwner::new(host.owner_window(label), sink);
     let settings = match host.project(label) {
@@ -201,9 +188,6 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
         return Err(ide_core::IdeError::cancelled());
     }
     host.require_trust(window)?;
-    if let Some(run) = &plugin_run {
-        verify_plugin_run(host, window, run, None).await?;
-    }
     let server_port = debug_server_port(&config);
     if let Some(port) = server_port {
         add_debug_server_preamble(host, window, &mut config, port);
@@ -229,12 +213,6 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
         attach_jvm_inspector(host, window, *id, port);
     }
     result
-}
-
-#[derive(serde::Deserialize)]
-struct PluginRun {
-    config: ide_run::RunConfig,
-    program: String,
 }
 
 /// The key a native launch of a CMake target names its profile's toolchain with (empty = the
@@ -284,30 +262,6 @@ fn apply_cmake_toolchain_env(config: &mut LaunchConfig, settings: &Settings, nam
         under(&mut own);
         extra.insert("env".into(), own.into_iter().map(|(k, v)| format!("{k}={v}")).collect());
         config.extra_json = Some(serde_json::Value::Object(extra).to_string());
-    }
-    Ok(())
-}
-
-fn take_plugin_run(config: &mut LaunchConfig) -> IdeResult<Option<PluginRun>> {
-    let Some(raw) = &config.extra_json else { return Ok(None) };
-    if !raw.contains("__openideaPluginRun") {
-        return Ok(None);
-    }
-    let mut extra: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(raw).map_err(|e| ide_core::IdeError::invalid(e.to_string()))?;
-    let Some(run) = extra.remove("__openideaPluginRun") else { return Ok(None) };
-    extra.remove(ide_dap::native::ADAPTER_COMMAND);
-    config.extra_json = Some(serde_json::Value::Object(extra).to_string());
-    serde_json::from_value(run).map(Some).map_err(|e| ide_core::IdeError::invalid(e.to_string()))
-}
-
-async fn verify_plugin_run(host: &Host, window: &str, run: &PluginRun, adapter: Option<&str>) -> IdeResult<()> {
-    let denied = |message| ide_core::IdeError::new(ide_core::error::ErrorKind::PermissionDenied, message);
-    let plugins = host.plugin_host().ok_or_else(|| denied("plugin host is not available"))?;
-    let (window, config) = (window.to_owned(), run.config.clone());
-    let checked = host.blocking(move || plugins.prepare_debug_run(&window, config)).await?;
-    if checked.command != run.program || adapter.is_some_and(|name| checked.debug_adapter.as_deref() != Some(name)) {
-        return Err(denied("plugin debug configuration changed before launch"));
     }
     Ok(())
 }

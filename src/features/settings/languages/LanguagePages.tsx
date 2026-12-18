@@ -4,7 +4,7 @@
  * use (applied by `ide-sdk` when language servers start and when run configurations load).
  */
 import { useProject } from "@/platform/project";
-import { useRunTargets } from "@/platform/pluginRunTargets";
+import { useRunTargets } from "@/platform/runTargets";
 import { tx } from "@/platform/i18n";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {

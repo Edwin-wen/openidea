@@ -1,5 +1,21 @@
 import { create } from "zustand";
-import type { ThemeBackgroundImage, ThemeGlass } from "@/bindings";
+
+/** Appearance glass defaults a theme package may carry. */
+export type ThemeGlass = {
+  enabled?: boolean;
+  uiSolidity?: number | null;
+  popupSolidity?: number | null;
+  blur?: number | null;
+  saturation?: number | null;
+};
+
+/** Background image carried by a theme package. */
+export type ThemeBackgroundImage = {
+  path: string;
+  opacity?: number | null;
+  fill?: string | null;
+  anchor?: string | null;
+};
 
 /** Stable built-in ids shared by settings, quick switch and editor schemes. */
 export const BUILTIN_THEMES = [

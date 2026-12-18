@@ -114,7 +114,6 @@ pub struct Connection {
     /// its own channels, a settings window shares this connection with its parent, and paired
     /// phones' windows use it too).
     channels: Channels,
-    settings_dialogs: SettingsDialogs,
     next_channel: std::sync::atomic::AtomicU64,
     /// Paired phones' windows on this project (`mobile.rs`). The server knows them by these
     /// labels, as views of the same project, and its events for them go to the phone.
@@ -135,12 +134,6 @@ pub struct Connection {
     /// Client name sent in `initialize` (`<desktop-id>.<window>`), used to derive isolated utility
     /// stream names (`<client>-plugin-sync`) over multiplexed iroh QUIC.
     client_id: String,
-    /// Serializes `sync_plugin_packages` per connection so connect, trust, and command-change
-    /// hooks never stack concurrent multi-MB uploads on the transport.
-    plugin_sync_lock: tokio::sync::Mutex<()>,
-    /// Plugin `(id -> digest)` pairs that already failed (or were skipped on a rate-limited public
-    /// relay) on this connection, avoiding repeated upload storms until the plugin's digest changes.
-    failed_plugin_digests: Mutex<HashMap<String, String>>,
 }
 
 /// A forwarded port's host (`None`: the remote host itself) and remote port.
@@ -632,15 +625,6 @@ impl SettingsDialogs {
         SettingsDialogCall(self, keys)
     }
 
-    fn accepts(&self, event: &ide_host::plugins::PluginEvent) -> bool {
-        use ide_host::plugins::PluginEvent;
-        match event {
-            PluginEvent::RevealView { plugin_id, view } | PluginEvent::ViewMessage { plugin_id, view, .. } => {
-                self.0.lock().contains_key(&(plugin_id.clone(), view.clone()))
-            }
-            _ => false,
-        }
-    }
 }
 
 impl Drop for SettingsDialogCall<'_> {
@@ -729,30 +713,6 @@ impl Handler for ClientHandler {
                 }
                 Err(e) => tracing::warn!("remote event: {e}"),
             },
-            // Plugin code of this window's project runs on the server.
-            ide_host::plugins::remote_host::EVENT_NOTIFICATION if self.trusted() && self.serves() => {
-                match serde_json::from_value::<ide_host::plugins::remote_host::PluginEventMessage>(params) {
-                    Ok(m) => {
-                        if let Some(event) = ide_host::plugins::remote_host::sanitize_forwarded(m.event) {
-                            let settings = m.window.is_some()
-                                && self
-                                    .connection
-                                    .get()
-                                    .and_then(std::sync::Weak::upgrade)
-                                    .is_some_and(|c| c.settings_dialogs.accepts(&event));
-                            if settings {
-                                crate::commands::plugin::deliver_to(
-                                    &crate::windows::settings_label(&self.window),
-                                    event,
-                                );
-                            } else {
-                                crate::commands::plugin::deliver_to(&self.window, event);
-                            }
-                        }
-                    }
-                    Err(e) => tracing::warn!("remote plugin event: {e}"),
-                }
-            }
             "channel" => match serde_json::from_value::<ChannelMessage>(params) {
                 Ok(m) => {
                     let channel = self.channels.lock().get(&m.id).cloned();
@@ -773,35 +733,10 @@ impl Handler for ClientHandler {
     }
 
     fn on_request(&self, method: &str, params: Value) -> Result<Value, (i64, String)> {
-        use ide_host::plugins::remote_host::{
-            AUTH_REQUEST, AuthRequest, SECRET_REQUEST, SECRET_WRITE, SecretRequest, SecretWrite,
-        };
         match method {
             ide_host::rpc::SESSION_REPLACED => {
                 self.taken_over.store(true, Ordering::Release);
                 Ok(Value::Null)
-            }
-            // A remote plugin's request header needs a secret from this machine's keychain.
-            SECRET_REQUEST | SECRET_WRITE | AUTH_REQUEST if !self.trusted() => {
-                Err((ide_jsonrpc::codes::INVALID_REQUEST, "Project is in Restricted Mode".into()))
-            }
-            SECRET_REQUEST => {
-                let r: SecretRequest =
-                    serde_json::from_value(params).map_err(|e| (ide_jsonrpc::codes::INVALID_PARAMS, e.to_string()))?;
-                let state = self.app.state::<AppState>();
-                Ok(serde_json::to_value(state.plugins.declared_secret(&r.plugin, &r.name)).unwrap_or(Value::Null))
-            }
-            SECRET_WRITE => {
-                let request: SecretWrite =
-                    serde_json::from_value(params).map_err(|e| (ide_jsonrpc::codes::INVALID_PARAMS, e.to_string()))?;
-                Ok(serde_json::to_value(self.app.state::<AppState>().plugins.remote_secret_write(request))
-                    .unwrap_or(Value::Null))
-            }
-            AUTH_REQUEST => {
-                let request: AuthRequest =
-                    serde_json::from_value(params).map_err(|e| (ide_jsonrpc::codes::INVALID_PARAMS, e.to_string()))?;
-                Ok(serde_json::to_value(self.app.state::<AppState>().plugins.remote_auth(&self.window, request))
-                    .unwrap_or(Value::Null))
             }
             _ => Err((ide_jsonrpc::codes::METHOD_NOT_FOUND, format!("unhandled method {method}"))),
         }
@@ -1322,7 +1257,6 @@ pub async fn remote_connect(
         server_mismatch: server_mismatch.clone(),
         commands: commands.clone(),
         channels,
-        settings_dialogs: SettingsDialogs::default(),
         next_channel: std::sync::atomic::AtomicU64::new(1),
         phones: Mutex::default(),
         session,
@@ -1330,8 +1264,6 @@ pub async fn remote_connect(
         forwards: Mutex::new(Vec::new()),
         web_forwards: Mutex::new(Vec::new()),
         client_id: client,
-        plugin_sync_lock: tokio::sync::Mutex::new(()),
-        failed_plugin_digests: Mutex::new(HashMap::new()),
         exec,
         _attached: attached,
     });
@@ -1355,7 +1287,6 @@ pub async fn remote_connect(
     crate::window_groups::notify_changed(window.app_handle());
     let weak = Arc::downgrade(&connection);
     let peer = connection.peer.clone();
-    let auth_plugins = state.plugins.clone();
     let auth_window = label.clone();
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn(async move {
@@ -1364,9 +1295,6 @@ pub async fn remote_connect(
             crate::mobile::remote_closed(&app, &connection);
         }
         let current = app.state::<AppState>().remote_dev.get(&auth_window);
-        if current.is_none() {
-            auth_plugins.forget_remote_loopbacks(&auth_window);
-        }
         let Some(connection) = weak.upgrade() else { return };
         connection.forwards.lock().clear();
         // Still the window's connection: not a disconnect or a replacement. If a replacement attempt
@@ -1376,7 +1304,6 @@ pub async fn remote_connect(
             let emit_loss = {
                 let app = app.clone();
                 let auth_window = auth_window.clone();
-                let auth_plugins = auth_plugins.clone();
                 let connection = connection.clone();
                 let taken_over = taken_over.clone();
                 Box::new(move || {
@@ -1385,7 +1312,6 @@ pub async fn remote_connect(
                         if !current.is_some_and(|c| Arc::ptr_eq(&c, &connection)) {
                             return;
                         }
-                        auth_plugins.forget_remote_loopbacks(&auth_window);
                         if !connection.stopping.load(Ordering::Acquire) || taken_over.load(Ordering::Acquire) {
                             let taken_over = taken_over.load(Ordering::Acquire);
                             let local_data_dir = app.state::<AppState>().host.local_data_dir.clone();
@@ -1419,15 +1345,6 @@ pub async fn remote_connect(
             app.state::<AppState>().remote_dev.defer_or_notify_loss(&auth_window, connection, emit_loss);
         }
     });
-    let plugins = state.plugins.clone();
-    let remote_keys: std::collections::BTreeSet<String> =
-        state.remote_dev.all().into_iter().map(|(_, c)| c.project_key()).collect();
-    tauri::async_runtime::spawn(async move {
-        let p = plugins.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || p.set_remote_projects(remote_keys)).await;
-        sync_plugin_languages(&plugins, &connection, &label).await;
-        sync_plugin_packages(&plugins, &connection, &label).await;
-    });
     if let Err(error) = crate::window_groups::persist(window.app_handle()).await {
         tracing::warn!(%error, "cannot save window session after opening remote project");
     }
@@ -1442,186 +1359,6 @@ pub async fn remote_connect(
         commands,
         project,
     })
-}
-
-/// Sends the desktop's plugin languages and `languageServers` entries, with
-/// the programs granted to them, to the window's server: `Workspace`
-/// contributions take effect where the project is. A server without the
-/// command answers an error, which is logged.
-pub async fn sync_plugin_languages(plugins: &ide_host::plugins::PluginHost, c: &Connection, _window: &str) {
-    use ide_host::plugins::remote::{SYNC_COMMAND, SyncReport};
-    let call = Invoke {
-        window: SERVER_WINDOW.to_owned(),
-        cmd: SYNC_COMMAND.into(),
-        args: serde_json::json!({
-            "languages": plugins.remote_languages_for(Some(&c.project_key())),
-            "servers": plugins.remote_servers_for(Some(&c.project_key())),
-        }),
-    };
-    match c.peer.request::<_, SyncReport>("invoke", call, None).await {
-        Ok(report) => {
-            for program in &report.unresolved {
-                tracing::info!("{}: plugin program {program} is not installed", c.host);
-            }
-            for rejected in &report.rejected {
-                tracing::warn!("{}: plugin language rejected: {rejected}", c.host);
-            }
-        }
-        Err(e) => tracing::warn!("{}: syncing plugin languages: {e}", c.host),
-    }
-}
-
-/// Largest base64-encoded plugin package uploaded automatically over n0's rate-limited public
-/// iroh relay (~384 KB raw). Direct P2P, SSH, and custom `OPENIDEA_IROH_RELAY_URL` relays have
-/// no such cap.
-const PUBLIC_RELAY_PLUGIN_MAX_BYTES: usize = 512 * 1024;
-
-/// Opens a short-lived dedicated QUIC bi-stream for bulk background plugin uploads so multi-MB
-/// JSON-RPC payloads never head-of-line block interactive file/terminal RPCs on `c.peer`.
-async fn open_iroh_plugin_sync_peer(c: &Connection) -> Option<Peer> {
-    let quic = c.iroh.as_ref()?;
-    let (send, recv) = ide_pair::open_rpc_stream(quic).await.ok()?;
-    let peer = Peer::connect(recv, send, Arc::new(ide_jsonrpc::NoopHandler));
-    let sync_client = format!("{}-plugin-sync", c.client_id);
-    let init = peer
-        .request::<_, ServerInfo>(
-            "initialize",
-            serde_json::json!({ "version": ide_host::rpc::PROTOCOL_VERSION, "client": sync_client }),
-            None,
-        )
-        .await;
-    if init.is_err() {
-        peer.kill();
-        return None;
-    }
-    let attach = Invoke {
-        window: SERVER_WINDOW.into(),
-        cmd: "open_project".into(),
-        args: serde_json::json!({ "path": c.root }),
-    };
-    if peer.request::<_, Value>("invoke", attach, None).await.is_err() {
-        peer.kill();
-        return None;
-    }
-    Some(peer)
-}
-
-/// Sends the desktop's live code plugins to the window's server, which runs
-/// them next to the project: digests and grants first,
-/// then the files of the packages the server lacks, one per request.
-///
-/// Serialized per connection, skips unchanged digests that already failed on this connection,
-/// avoids saturating n0's rate-limited public iroh relay with bulk uploads, and isolates
-/// iroh uploads onto a dedicated background QUIC bi-stream to prevent head-of-line blocking
-/// interactive file and terminal traffic.
-pub async fn sync_plugin_packages(plugins: &Arc<ide_host::plugins::PluginHost>, c: &Connection, _window: &str) {
-    use ide_host::plugins::remote_host::{PackageSyncReport, SYNC_PACKAGES};
-    let _sync_guard = c.plugin_sync_lock.lock().await;
-    if c.peer.is_closed() {
-        return;
-    }
-    let host = plugins.clone();
-    let project_key = c.project_key();
-    let Ok(packages) = tauri::async_runtime::spawn_blocking(move || host.remote_packages_for(Some(&project_key))).await
-    else {
-        return;
-    };
-    let digests: HashMap<String, String> = packages.iter().map(|p| (p.id.clone(), p.digest.clone())).collect();
-    let sync = |files: serde_json::Value| Invoke {
-        window: SERVER_WINDOW.to_owned(),
-        cmd: SYNC_PACKAGES.into(),
-        args: serde_json::json!({ "packages": packages, "files": files }),
-    };
-    let report: PackageSyncReport = match c.peer.request("invoke", sync(Value::Null), None).await {
-        Ok(r) => r,
-        Err(e) => return tracing::warn!("{}: syncing plugins: {e}", c.host),
-    };
-    let mut failed = report.failed;
-    let missing: Vec<String> = report
-        .missing
-        .into_iter()
-        .filter(|id| {
-            let digest = digests.get(id).map(String::as_str);
-            !digest.is_some_and(|d| c.failed_plugin_digests.lock().get(id).is_some_and(|prev| prev == d))
-        })
-        .collect();
-    if missing.is_empty() {
-        for f in failed {
-            tracing::warn!("{}: plugin not available remotely: {f}", c.host);
-        }
-        return;
-    }
-
-    let on_public_relay = c.iroh.as_ref().is_some_and(|q| ide_pair::link_summary(q).relayed)
-        && !std::env::var("OPENIDEA_IROH_RELAY_URL").ok().is_some_and(|v| !v.trim().is_empty());
-    let mut to_upload = Vec::new();
-    for id in missing {
-        let host = plugins.clone();
-        let pid = id.clone();
-        let files = match tauri::async_runtime::spawn_blocking(move || host.remote_package_files(&pid)).await {
-            Ok(Ok(files)) => files,
-            Ok(Err(e)) => {
-                if let Some(d) = digests.get(&id) {
-                    c.failed_plugin_digests.lock().insert(id.clone(), d.clone());
-                }
-                failed.push(format!("{id}: {e}"));
-                continue;
-            }
-            Err(e) => {
-                failed.push(format!("{id}: {e}"));
-                continue;
-            }
-        };
-        let encoded_bytes: usize = files.iter().map(|f| f.data.len()).sum();
-        if on_public_relay && encoded_bytes > PUBLIC_RELAY_PLUGIN_MAX_BYTES {
-            if let Some(d) = digests.get(&id) {
-                c.failed_plugin_digests.lock().insert(id.clone(), d.clone());
-            }
-            tracing::warn!(
-                "{}: skipping automatic upload of plugin {id} (~{} KB) over public iroh relay to avoid rate-limit \
-                 throttling; install it via SSH, direct P2P, or a custom OPENIDEA_IROH_RELAY_URL",
-                c.host,
-                encoded_bytes / 1024
-            );
-            continue;
-        }
-        to_upload.push((id, files));
-    }
-
-    if !to_upload.is_empty() {
-        let bg_peer = open_iroh_plugin_sync_peer(c).await;
-        let upload_peer = bg_peer.as_ref().unwrap_or(&c.peer);
-        for (id, files) in to_upload {
-            let prefix = format!("{id}:");
-            match upload_peer
-                .request::<_, PackageSyncReport>("invoke", sync(serde_json::json!({ (id.clone()): files })), None)
-                .await
-            {
-                Ok(r) => {
-                    if r.failed.iter().any(|entry| entry.starts_with(&prefix)) {
-                        if let Some(d) = digests.get(&id) {
-                            c.failed_plugin_digests.lock().insert(id.clone(), d.clone());
-                        }
-                    } else {
-                        c.failed_plugin_digests.lock().remove(&id);
-                    }
-                    failed.extend(r.failed);
-                }
-                Err(e) => {
-                    if let Some(d) = digests.get(&id) {
-                        c.failed_plugin_digests.lock().insert(id.clone(), d.clone());
-                    }
-                    failed.push(format!("{id}: {e}"));
-                }
-            }
-        }
-        if let Some(peer) = bg_peer {
-            peer.kill();
-        }
-    }
-    for f in failed {
-        tracing::warn!("{}: plugin not available remotely: {f}", c.host);
-    }
 }
 
 #[derive(Serialize, Deserialize, Type)]
@@ -1799,18 +1536,6 @@ pub fn remote_trust_status(window: Window, state: State<'_, AppState>) -> IdeRes
 pub fn remote_trust_set(window: Window, state: State<'_, AppState>, trusted: bool, folder: bool) -> IdeResult<()> {
     let c = connection(&window, &state)?;
     state.host.trust.decide_remote(&c.target_key(), &c.root, trusted, folder)?;
-    if trusted {
-        let plugins = state.plugins.clone();
-        let label = AppState::owner_window(window.label()).to_owned();
-        let remote_keys: std::collections::BTreeSet<String> =
-            state.remote_dev.all().into_iter().map(|(_, c)| c.project_key()).collect();
-        tauri::async_runtime::spawn(async move {
-            let p = plugins.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || p.set_remote_projects(remote_keys)).await;
-            sync_plugin_languages(&plugins, &c, &label).await;
-            sync_plugin_packages(&plugins, &c, &label).await;
-        });
-    }
     Ok(())
 }
 
@@ -2043,10 +1768,6 @@ pub fn remote_cancel_connect(window: Window, state: State<'_, AppState>) {
 pub fn remote_disconnect(window: Window, state: State<'_, AppState>) {
     state.host.mcp_reports.remove_remote(AppState::owner_window(window.label()));
     state.remote_dev.disconnect(AppState::owner_window(window.label()));
-    let plugins = state.plugins.clone();
-    let remote_keys: std::collections::BTreeSet<String> =
-        state.remote_dev.all().into_iter().map(|(_, c)| c.project_key()).collect();
-    tauri::async_runtime::spawn_blocking(move || plugins.set_remote_projects(remote_keys));
     state.mobile.projects_changed();
     crate::window_groups::notify_changed(window.app_handle());
 }
@@ -2494,27 +2215,6 @@ pub async fn remote_invoke(
             }
         }
     }
-    let _settings_call = if matches!(cmd.as_str(), "plugin_run_command" | "plugin_view_event")
-        && window.label() == crate::windows::settings_label(&label)
-        && let Some(plugin) = args["pluginId"].as_str()
-    {
-        let view = args["view"].as_str();
-        Some(
-            c.settings_dialogs.begin(
-                plugin,
-                state
-                    .plugins
-                    .ui_items("dialogs")
-                    .into_iter()
-                    .filter(|item| {
-                        item.plugin_id == plugin && item.decl["modeless"] != true && view.is_none_or(|v| v == item.key)
-                    })
-                    .map(|item| item.key),
-            ),
-        )
-    } else {
-        None
-    };
     let mirrored = (cmd == "doc_edit").then(|| args.clone());
     let web_url = cmd == "web_url";
     let call = Invoke { window: SERVER_WINDOW.into(), cmd, args };
@@ -2722,25 +2422,6 @@ async fn invoke_reply(peer: &Peer, call: Invoke, snapshot_timeout: std::time::Du
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn settings_dialog_routes_are_scoped_to_the_call_and_plugin() {
-        use ide_host::plugins::PluginEvent;
-        let routes = SettingsDialogs::default();
-        let reveal = |id: &str, view: &str| PluginEvent::RevealView { plugin_id: id.into(), view: view.into() };
-        let reply =
-            PluginEvent::ViewMessage { plugin_id: "notes".into(), view: "password".into(), message: "ok".into() };
-        let outer = routes.begin("notes", std::iter::once("password".into()));
-        assert!(routes.accepts(&reveal("notes", "password")));
-        assert!(!routes.accepts(&reveal("notes", "editor")));
-        assert!(!routes.accepts(&reveal("other", "password")));
-        let inner = routes.begin("notes", std::iter::once("password".into()));
-        drop(outer);
-        assert!(routes.accepts(&reply));
-        drop(inner);
-        assert!(!routes.accepts(&reply));
-        assert!(!routes.accepts(&reveal("notes", "password")));
-    }
 
     #[test]
     fn servers_verify_against_the_updater_key_from_the_app_config() {
@@ -2973,7 +2654,6 @@ mod tests {
             server_mismatch: None,
             commands: Vec::new(),
             channels: Arc::default(),
-            settings_dialogs: SettingsDialogs::default(),
             next_channel: std::sync::atomic::AtomicU64::new(1),
             phones: Mutex::default(),
             session: None,
@@ -2983,8 +2663,6 @@ mod tests {
             forwards: Mutex::new(Vec::new()),
             web_forwards: Mutex::new(Vec::new()),
             client_id: "test-desktop.main".into(),
-            plugin_sync_lock: tokio::sync::Mutex::new(()),
-            failed_plugin_digests: Mutex::new(HashMap::new()),
         }
     }
 

@@ -11,21 +11,17 @@ pub mod android;
 pub mod app;
 pub mod caches;
 pub mod clipboard;
-pub mod db;
 pub mod debug;
 pub mod doc;
 pub mod file_dialog;
 pub mod fonts;
 pub mod fs;
 pub mod hotkeys;
-pub mod http;
 pub mod input_method;
 pub mod lsp;
 pub mod nav;
 pub mod notification;
 pub mod perf;
-pub mod plugin;
-pub mod profiler;
 pub mod ssh;
 pub mod vcs;
 pub mod web;
@@ -48,7 +44,6 @@ use app::{
     project_workspace_member_set, project_workspace_members, settings_get, settings_removed_theme, settings_set,
 };
 use doc::doc_edit;
-use plugin::plugin_event_kinds;
 use workspace::{workspace_attach, workspace_update};
 
 /// A Tauri channel as the shared implementation's streaming argument.
@@ -69,7 +64,6 @@ macro_rules! adapter {
     (@fn [$($p:tt)*] $name:ident) => { $($p)*::$name };
     (@val $w:ident (inj host)) => { &tauri::Manager::state::<$crate::state::AppState>(&$w).host };
     (@val $w:ident (inj window)) => { $w.label() };
-    (@val $w:ident (inj plugins)) => { &tauri::Manager::state::<$crate::state::AppState>(&$w).plugins };
     (@val $w:ident (arg plain $x:ident)) => { $x };
     (@val $w:ident (arg channel $x:ident)) => { $crate::commands::sender($x) };
     (@command [$($p:tt)*] $name:ident $m:ident) => {
@@ -196,21 +190,17 @@ fn catalogue() -> (tauri_specta::Commands<tauri::Wry>, Vec<Command>) {
         desktop app;
         desktop caches;
         desktop clipboard;
-        desktop db;
         desktop debug;
         desktop file_dialog;
         desktop fonts;
         desktop fs;
         desktop hotkeys;
-        desktop http;
         desktop input_method;
         desktop lsp;
         desktop mobile;
         desktop nav;
         desktop notification;
         desktop perf;
-        desktop plugin;
-        desktop profiler;
         desktop remote_dev;
         desktop remote_iroh;
         desktop ssh;
@@ -266,28 +256,6 @@ mod tests {
         for name in ["clipboard_text", "clipboard_image", "clipboard_file_list"] {
             assert_eq!(super::trust_of(name), Some(super::TrustClass::Always), "{name}");
         }
-    }
-
-    /// A plugin's settings page shows whether its secrets are stored in a window with no
-    /// project too (the welcome and clone windows). Reading the flag and storing a value
-    /// touch no project, so they are allowed there and still gated once a project is open.
-    #[test]
-    fn plugin_secrets_are_reachable_without_a_project() {
-        for name in ["plugin_secrets", "plugin_set_secret"] {
-            assert_eq!(super::trust_of(name), Some(super::TrustClass::OutsideRestricted), "{name}");
-        }
-    }
-
-    /// The only command a window editing loose files gets beyond Restricted Mode's: a plugin's page
-    /// comes from its package, never from the folder of the file.
-    #[test]
-    fn loose_files_allow_plugin_pages_only() {
-        let allowed: Vec<_> = super::declarations()
-            .iter()
-            .filter(|c| c.trust == super::TrustClass::OutsideProject)
-            .map(|c| c.name)
-            .collect();
-        assert_eq!(allowed, ["plugin_web_page"]);
     }
 
     /// `openidea-server --web` serves the desktop's shell commands itself: each must be one the

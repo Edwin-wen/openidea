@@ -15,14 +15,12 @@ pub const COMPOSE_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/compose-spec/compose-go/v2.16.2/schema/compose-spec.json";
 
 mod markers;
-pub mod plugin_point;
 mod registry;
 pub mod shader_languages;
 mod syntax;
 pub mod ui_toolkit;
 pub mod unity_asmdef;
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
-pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
 pub use registry::{FileTypes, LanguageRegistry, wildcard_match};
 pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
@@ -359,10 +357,8 @@ pub struct DebuggerConfig {
     pub pinned: Option<ProgramPin>,
 }
 
-/// The program a plugin's `process:` grant approved:
-/// a plugin language's server or debug adapter starts from this exact path,
-/// and only while the file still has the approved content. Set by the plugin
-/// host, never read from a definition.
+/// An executable pinned to its content hash: it starts from this exact path,
+/// and only while the file still has the approved content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramPin {
     pub path: PathBuf,
@@ -374,21 +370,26 @@ impl ProgramPin {
     /// Approves `path` as it is now.
     pub fn approve(path: impl Into<PathBuf>) -> std::io::Result<Self> {
         let path = path.into();
-        let hash = ide_extension::ledger::file_hash(&path)?;
+        let hash = file_hash(&path)?;
         Ok(Self { path, hash })
     }
 
     /// Checks the file right before it is started; the error tells the user what to do.
     pub fn verify(&self) -> Result<&Path, String> {
-        match ide_extension::ledger::file_hash(&self.path) {
+        match file_hash(&self.path) {
             Ok(hash) if hash == self.hash => Ok(&self.path),
             Ok(_) => Err(format!(
-                "{} changed since it was approved; review the plugin's permissions in Settings › Plugins",
+                "{} changed since it was approved",
                 self.path.display()
             )),
             Err(e) => Err(format!("{}: {e}", self.path.display())),
         }
     }
+}
+
+fn file_hash(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    Ok(blake3::hash(&bytes).to_hex().to_string())
 }
 
 fn default_transport() -> String {

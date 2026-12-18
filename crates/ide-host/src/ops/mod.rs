@@ -3,14 +3,11 @@
 //! and the command's arguments, and streams through [`Emit`] callbacks.
 
 pub mod agent;
-pub mod analysis;
 pub mod android_resources;
 pub mod assembly;
 pub mod bdd;
 pub mod build;
 pub mod bytes;
-pub mod coverage;
-pub mod db;
 pub mod debug;
 pub mod dependencies;
 pub mod deploy;
@@ -24,15 +21,12 @@ pub mod github;
 pub mod heap;
 pub mod history;
 pub mod host_metrics;
-pub mod http;
 pub mod ios;
 pub mod java;
 pub mod jvm_icons;
 pub mod lsp;
 pub mod maven_placeholder;
 pub mod nav;
-pub mod notebook;
-pub mod plots;
 pub mod project;
 pub mod pytest_fixtures;
 mod python;
@@ -48,7 +42,6 @@ pub mod settings_sync;
 pub mod spell;
 pub mod ssh;
 pub mod stream_trace;
-pub mod svn;
 pub mod syntax;
 pub mod term;
 pub mod thread_dump;
@@ -92,12 +85,9 @@ impl<T> Clone for Channel<T> {
 // Every module that declares `#[command]`s, by domain name.
 ide_command::domains!(
     agent: crate::ops::agent,
-    analysis: crate::ops::analysis,
     assembly: crate::ops::assembly,
     build: crate::ops::build,
     bytes: crate::ops::bytes,
-    coverage: crate::ops::coverage,
-    db: crate::ops::db,
     debug: crate::ops::debug,
     dependencies: crate::ops::dependencies,
     deploy: crate::ops::deploy,
@@ -111,7 +101,6 @@ ide_command::domains!(
     heap: crate::ops::heap,
     history: crate::ops::history,
     host_metrics: crate::ops::host_metrics,
-    http: crate::ops::http,
     ios: crate::ops::ios,
     java: crate::ops::java,
     java_bytecode: crate::ops::java::bytecode,
@@ -120,14 +109,6 @@ ide_command::domains!(
     mcp: crate::mcp::service,
     mcp_reports: crate::mcp::reports,
     nav: crate::ops::nav,
-    notebook: crate::ops::notebook,
-    plots: crate::ops::plots,
-    plugins_commands: crate::plugins::commands,
-    plugins_commit: crate::plugins::commit,
-    plugins_index_ops: crate::plugins::index_ops,
-    plugins_run_targets: crate::plugins::run_targets,
-    plugins_search: crate::plugins::search,
-    plugins_views: crate::plugins::views,
     project: crate::ops::project,
     refactor: crate::ops::refactor,
     rst: crate::ops::rst,
@@ -141,7 +122,6 @@ ide_command::domains!(
     search_commands: crate::ops::search::commands,
     spell: crate::ops::spell,
     ssh: crate::ops::ssh,
-    svn: crate::ops::svn,
     stream_trace: crate::ops::stream_trace,
     syntax: crate::ops::syntax,
     term: crate::ops::term,
@@ -150,7 +130,6 @@ ide_command::domains!(
     unity: crate::ops::unity,
     vcs: crate::ops::vcs,
     vcs_commands: crate::ops::vcs::commands,
-    vcs_p4: crate::ops::vcs::p4,
     web: crate::ops::web,
     xcode_bsp: crate::ops::xcode_bsp,
     xcode_clean: crate::ops::xcode_clean,

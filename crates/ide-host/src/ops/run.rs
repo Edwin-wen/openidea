@@ -77,9 +77,6 @@ pub fn configs(host: &Host, window: &str) -> IdeResult<Vec<RunConfig>> {
     project.run_configs_flight.run(
         |epoch| epoch,
         || {
-            if let Some(plugins) = host.plugin_host() {
-                plugins.refresh_run_configurations(&project.root);
-            }
             let mut all = project_configs(&project.root, &project.settings.effective(), &host.config_dir)?;
             android::add_configs(&project, &mut all)?;
             Ok(all)
@@ -457,11 +454,6 @@ pub async fn run_start(
     let on_output: Emit<OutputChunk> = Arc::new(move |chunk| {
         let _ = on_output.send(chunk);
     });
-    let operation = config.extras.params.get("plugin.operation").cloned();
-    let plugin_debug =
-        config.extras.params.contains_key("__pluginJavaDebug") || config.extras.params.contains_key("__pluginDebug");
-    let user_owner = if operation.is_none() { crate::plugins::plugin_run_config_owner(&config)? } else { None };
-    let user_config_snap = user_owner.as_ref().map(|_| config.clone());
     let mut config = config;
     let project = host.project(window)?;
     let agent = host.mcp_agent_runs.launch(&project.root, window, &mut config)?;
@@ -476,10 +468,6 @@ pub async fn run_start(
         Some(mcp) => mcp.wrap_output(on_output),
         None => on_output,
     };
-    let (on_output, plugin_output) = match host.plugin_host().filter(|_| project.require_trust().is_ok()) {
-        Some(plugins) => plugins.wrap_run_output(window, &config.id, on_output),
-        None => (on_output, None),
-    };
     let result = start_inner(host, window, config, on_output, agent.as_ref(), &cancel).await;
     if let Some(agent) = &agent {
         agent.started(&result);
@@ -487,18 +475,8 @@ pub async fn run_start(
     if let Some(mcp) = &mcp {
         mcp.started(&result);
     }
-    if let Some(plugin_output) = &plugin_output {
-        plugin_output.started(&result);
-    }
     if let Some(id) = request {
         host.end_request(id);
-    }
-    if let (Ok(info), Some(plugins)) = (&result, host.plugin_host()) {
-        if let Some(operation) = operation {
-            plugins.run_operation_started(window, &operation, info.id);
-        } else if let (Some(owner), Some(snap)) = (&user_owner, &user_config_snap) {
-            plugins.user_run_started(window, owner, snap, info.id, plugin_debug);
-        }
     }
     result
 }
@@ -521,32 +499,11 @@ async fn start_inner(
     }
     let mut sink = project.sink.clone();
     let mut direct_stop = None;
-    let mut plugin_authorized = false;
-    if let Some(plugins) = host.plugin_host() {
-        let (next_sink, matched_op, op_stop) = plugins.run_operation_sink(window, &project.root, &mut config, sink)?;
-        sink = next_sink;
-        if matched_op {
-            plugin_authorized = true;
-            direct_stop = op_stop;
-        }
-    }
-    if !plugin_authorized && let Some(owner) = crate::plugins::plugin_run_config_owner(&config)? {
-        let plugins = host.plugin_host().ok_or_else(|| {
-            IdeError::new(ide_core::error::ErrorKind::PermissionDenied, "plugin host is not available")
-        })?;
-        direct_stop = plugins.authorize_run_config(&project.root, &owner, &mut config)?;
-        sink = plugins.user_run_exit_sink(window, &owner, &config, sink);
-        plugin_authorized = true;
-    }
     if let Some(agent) = agent {
         sink = agent.wrap_sink(sink);
     }
     if config.command.is_empty() {
         return Err(IdeError::invalid("run configuration has no command"));
-    }
-    // A JVM on a run target gets no plugin agents; a local one gets them once its JDK is resolved.
-    if config.extras.target.as_deref().is_some_and(|t| !t.is_empty()) {
-        add_java_agents(&mut config, &on_output, None);
     }
     // Settings › Run Targets: over SSH, or in a container.
     if config.kind == "tomcat" && config.extras.target.as_deref().is_some_and(|t| !t.is_empty()) {
@@ -555,43 +512,6 @@ async fn start_inner(
     android::require_local(&config)?;
     if let Some(id) = config.extras.target.as_deref().filter(|t| !t.is_empty()) {
         let settings = project.settings.effective();
-        if id.starts_with("plugin-target:") {
-            let plugins =
-                host.plugin_host().ok_or_else(|| IdeError::not_found("plugin run target is no longer available"))?;
-            let root = project.root.clone();
-            let id = id.to_owned();
-            let token = cancel.clone();
-            let config = host
-                .blocking(move || {
-                    let operation = if config.is_test {
-                        ide_plugin::RunTargetOperation::Test
-                    } else {
-                        ide_plugin::RunTargetOperation::Run
-                    };
-                    plugins.prepare_run_target_launch(&root, &id, &config, operation, &token)
-                })
-                .await?;
-            if cancel.is_cancelled() {
-                return Err(IdeError::cancelled());
-            }
-            project.require_trust()?;
-            return host.processes.start(
-                &project.root,
-                &config,
-                &StartOptions {
-                    encoding: Some(settings.console.encoding).filter(|e| !e.trim().is_empty()),
-                    python_paths: Vec::new(),
-                    ruby_reporter: None,
-                    plots: None,
-                    junit_report_snapshot: None,
-                    conda: None,
-                    direct_stop: None,
-                    plugin_authorized: true,
-                },
-                sink,
-                Box::new(move |c| on_output(c)),
-            );
-        }
         let target = ide_remote::service::run_target(&settings, id)?;
         if target.kind != RunTargetKind::Ssh {
             // A local run of the docker CLI or `wsl.exe`: the command is resolved in the
@@ -614,12 +534,11 @@ async fn start_inner(
                 encoding: Some(encoding).filter(|e| !e.trim().is_empty()),
                 python_paths: Vec::new(),
                 // A folder on this machine: not in the container or distribution.
-                ruby_reporter: None,
-                plots: None,
-                junit_report_snapshot: None,
+        ruby_reporter: None,
+        junit_report_snapshot: None,
                 conda: None,
                 direct_stop: None,
-                plugin_authorized,
+                plugin_authorized: false,
             };
             project.require_trust()?;
             return host.processes.start(
@@ -664,13 +583,8 @@ async fn start_inner(
             fallback.as_deref(),
             &settings,
         );
-    } else if !plugin_authorized {
+    } else {
         ide_sdk::apply::resolve_run_command(&mut config, root, &settings);
-    }
-    // A plugin's Maven or Gradle goal (a Maven Helper run) runs on the JDK the IDE's own runs of
-    // that build use; the approved program itself stays as it is.
-    if ide_run::is_plugin_owned(&config) {
-        ide_sdk::apply::apply_build_tool_env(&mut config, root, &settings);
     }
     if config.kind == "go" {
         ide_sdk::apply::apply_to_run_configs_in(
@@ -687,7 +601,6 @@ async fn start_inner(
     // path is honoured. The rewritten command starts below like any other.
     java_file::prepare(project.documents.clone(), &project.root, root, &settings, &mut config, &on_output, cancel)
         .await?;
-    add_java_agents(&mut config, &on_output, Some(&run_dir));
     if config.command == ide_sdk::godot::COMMAND {
         return Err(IdeError::unavailable(ide_sdk::godot::NOT_FOUND));
     }
@@ -846,11 +759,10 @@ async fn start_inner(
         encoding: Some(encoding).filter(|e| !e.trim().is_empty()),
         python_paths,
         ruby_reporter: ruby_reporter_dir(host, &config),
-        plots: if is_python { super::plots::prepare(host, &project).await } else { None },
         junit_report_snapshot,
         conda,
         direct_stop,
-        plugin_authorized,
+        plugin_authorized: false,
     };
     project.require_trust()?;
     if config.kind == "go" && matches!(config.args.first().map(String::as_str), Some("mod" | "work")) {
@@ -1061,41 +973,6 @@ fn build_problems(
     (output, problems, flush)
 }
 
-/// Plugins' Java agents (`[[contributes.javaAgents]]`, granted `java.agent`) for the JVM of an
-/// Application, Spring Boot or JAR Application configuration started on this machine. A JVM on a
-/// run target gets none; the console says so, and why an approved agent was left out. A launch
-/// through a plugin executor (`extras.executor`) also gets that plugin's executor-bound agent.
-fn add_java_agents(config: &mut RunConfig, on_output: &Emit<OutputChunk>, run_dir: Option<&Path>) {
-    if !ide_run::java_agent::applies(&config.kind) {
-        return;
-    }
-    // The JVM the launch starts: a bare `java` (what generated configurations name) is looked
-    // up the way the process start finds it, so the `jdk` filter of `vmOptions` sees that JDK.
-    let java = run_dir.and_then(|dir| {
-        let search = ide_run::wrap::search_path_in(config, dir);
-        let home = config
-            .env
-            .get("JAVA_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("JAVA_HOME").map(std::path::PathBuf::from));
-        ide_run::java_agent::launched_java(&config.command, &search, home.as_deref())
-    });
-    let agents = ide_run::java_agent::current_for_executor(java.as_deref(), config.extras.executor.as_deref());
-    let say = |text: &str| on_output(OutputChunk::System { text: format!("{text}\n") });
-    if run_dir.is_none() {
-        if !agents.options.is_empty() {
-            say(
-                "Plugin Java agents were not added: they load only into JVMs started on this machine, not on a run target.",
-            );
-        }
-        return;
-    }
-    for note in &agents.notes {
-        say(note);
-    }
-    ide_run::java_agent::add_to_args(&mut config.args, &agents.options);
-}
-
 /// The Ruby test reporter's directory, installed on demand, for runs that take it.
 fn ruby_reporter_dir(host: &Host, config: &RunConfig) -> Option<std::path::PathBuf> {
     if !ide_run::ruby_reporter::applies(config) {
@@ -1114,9 +991,6 @@ fn ruby_reporter_dir(host: &Host, config: &RunConfig) -> Option<std::path::PathB
 #[command(trust = always)]
 pub fn run_stop(host: &Host, window: &str, id: RunId) -> IdeResult<()> {
     // Interrupt, then kill after Settings › Run's termination timeout.
-    if let Some(plugins) = host.plugin_host() {
-        plugins.run_operation_stopped(id);
-    }
     host.mcp_agent_runs.stopping(id);
     let settings = match host.project(window) {
         Ok(p) => p.settings.effective(),

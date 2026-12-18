@@ -23,6 +23,18 @@ const BASE_DIR: &str = "base";
 /// The app's own folder beneath the configured URL, like Tampermonkey's `Tampermonkey/`.
 const SYNC_DIR: &str = "openidea";
 
+fn net_runtime() -> &'static tokio::runtime::Runtime {
+    static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("settings-sync-net")
+            .enable_all()
+            .build()
+            .expect("settings sync network runtime")
+    })
+}
+
 pub struct WebdavStore {
     dir: PathBuf,
     /// The configured WebDAV directory (the parent), with a trailing slash.
@@ -131,7 +143,7 @@ impl WebdavStore {
     /// While the `openidea/` folder has none of them, settings an earlier version synced
     /// straight into the configured directory are read (and later written) there instead.
     pub fn fetch(&self, names: &[String]) -> IdeResult<WebdavRemote> {
-        crate::plugins::net_runtime().block_on(async {
+        net_runtime().block_on(async {
             let client = self.client()?;
             let mut out = WebdavRemote::default();
             self.read(&client, &mut out, names).await?;
@@ -162,7 +174,7 @@ impl WebdavStore {
     /// error, never an overwrite; the caller fetches and merges again. The `openidea/`
     /// collection is created first. On success the written files become the merge base.
     pub fn publish(&self, remote: &WebdavRemote, files: &BTreeMap<String, String>) -> IdeResult<()> {
-        crate::plugins::net_runtime().block_on(async {
+        net_runtime().block_on(async {
             let client = self.client()?;
             if !remote.legacy {
                 self.ensure_collection(&client).await?;
@@ -207,7 +219,7 @@ impl WebdavStore {
     /// Settings › Settings Sync › Test Connection: creates the `openidea/` collection, so a
     /// server that refuses the write (a read-only path) is reported here, not only on Sync Now.
     pub fn test_connection(&self) -> IdeResult<()> {
-        crate::plugins::net_runtime().block_on(async {
+        net_runtime().block_on(async {
             let client = self.client()?;
             self.ensure_collection(&client).await
         })

@@ -26,7 +26,6 @@ mod menu;
 mod mobile;
 #[cfg(target_os = "macos")]
 mod page_swipe;
-mod plugin_web;
 #[cfg(target_os = "macos")]
 mod relaunch;
 mod remote_container;
@@ -184,8 +183,6 @@ pub fn run() {
     let app = app
         // Inert until an endpoint is configured (see `commands::window::app_check_update`).
         .plugin(tauri_plugin_updater::Builder::new().build());
-    // Files of plugins' web views, for their sandboxed frames.
-    let app = app.register_asynchronous_uri_scheme_protocol(plugin_web::SCHEME, plugin_web::handle);
     // E2E automation bridge (Tauri MCP), debug builds only, localhost only.
     #[cfg(debug_assertions)]
     let app = app.plugin(tauri_plugin_mcp_bridge::Builder::new().bind_address("127.0.0.1").build());
@@ -367,7 +364,6 @@ pub fn run() {
                     };
                     state.updates.forget_window(window.label());
                     state.close_project_with(window.label(), reason);
-                    state.plugins.forget_client(window.label());
                 }
                 tray::sync(window.app_handle());
             }
@@ -424,7 +420,6 @@ pub fn run() {
                 } else {
                     ide_agent::AgentShutdownReason::Quit
                 };
-                ide_db::stop_external_tunnels_on_exit();
                 state.web_server.stop_within(&state.host.runtime, std::time::Duration::from_secs(3));
                 state.host.stop_processes_on_exit();
                 state.host.mcp.stop(&state.host);

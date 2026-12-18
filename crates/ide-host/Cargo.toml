@@ -31,9 +31,6 @@ ide-syntax.workspace = true
 ide-search.workspace = true
 ide-lsp.workspace = true
 ide-vcs.workspace = true
-ide-svn.workspace = true
-ide-github.workspace = true
-ide-p4.workspace = true
 ide-dap.workspace = true
 ide-heap.workspace = true
 ide-jvm-attach.workspace = true
@@ -41,28 +38,23 @@ ide-jvm-inspect.workspace = true
 ide-streams.workspace = true
 ide-android.workspace = true
 ide-build.workspace = true
-ide-analysis.workspace = true
-ide-coverage.workspace = true
 ide-spell.workspace = true
 ide-terminal.workspace = true
 ide-run.workspace = true
 ide-sdk.workspace = true
 ide-http.workspace = true
+ide-github.workspace = true
 reqwest.workspace = true
 ignore.workspace = true
 base64.workspace = true
 getrandom = "0.3"
 globset.workspace = true
-ide-db.workspace = true
 ide-ssh.workspace = true
 ide-remote.workspace = true
 ide-web.workspace = true
 ide-jsonrpc.workspace = true
 ide-ai.workspace = true
 ide-agent.workspace = true
-ide-notebook.workspace = true
-ide-extension.workspace = true
-ide-plugin.workspace = true
 ide-tools = { path = "../ide-tools" }
 ide-scaffold.workspace = true
 ide-docker = { path = "../ide-docker" }
@@ -107,7 +99,3 @@ rustls.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
-
-[[bench]]
-name = "plugins"
-harness = false

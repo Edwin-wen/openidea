@@ -3,7 +3,6 @@
  * also painted behind their text with Settings › Editor › General › Appearance › Show CSS color preview as background.
  */
 import { registerEditorContribution } from "@/editor/api";
-import { pluginColorPreview } from "./pluginColors";
 import { lspColorPreview } from "./lspColors";
 import { colorPreviewGutter } from "./gutter";
 import { colorPreviewBackgrounds } from "./background";
@@ -17,7 +16,6 @@ export function activate(): () => void {
     extensions: (ctx) => [
       colorPreviewGutter(ctx),
       colorPreviewBackgrounds(ctx),
-      pluginColorPreview(ctx),
       lspColorPreview(ctx),
       ViewPlugin.define((view) => ({ destroy: () => closeColorPickerFor(view) })),
     ],

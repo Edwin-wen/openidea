@@ -9,8 +9,6 @@ import { editorPrefs } from "@/platform/editorSettings";
 import { FILE_COLOR_NAMES, ownFileColor } from "@/platform/fileColors";
 import { canOpenWithSystemApp, canRevealInFileManager, fileManagerName } from "@/platform/fileManager";
 import { useFormFactor } from "@/platform/formFactor";
-import { hoverActionsAt } from "@/platform/hoverActions";
-import { call, commands } from "@/platform/ipc";
 import { formatBinding, hostBinding, shortcutLabel } from "@/platform/keymap";
 import { relativePath, useProject } from "@/platform/project";
 import { isVirtualUri } from "@/platform/virtualDocs";
@@ -61,19 +59,6 @@ export function showEditorContextMenu(slot: EditorSlot, e: MouseEvent): void {
   const hasSel = !view.state.selection.main.empty;
   const caretLine = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
   const { first, last } = selectedLines(view.state);
-  const hoverItems: MenuItem[] = hoverActionsAt(slot.model.doc, caretLine).map(({ plugin, action }) => ({
-    label: action.label,
-    verbatim: true,
-    icon: "run",
-    run: () =>
-      void call(
-        commands.lspExecuteCommand(slot.model.doc, {
-          title: action.tooltip ?? action.label,
-          command: `openidea.plugin-language:${plugin}:${action.command}`,
-          arguments: [JSON.stringify(action.argument)],
-        }),
-      ).catch(console.warn),
-  }));
   const copyPasteSpecialItems = menuGroupItems("copyPasteSpecial", {
     paths: [slot.model.path],
     text: view.state.doc.toString(),
@@ -81,7 +66,6 @@ export function showEditorContextMenu(slot: EditorSlot, e: MouseEvent): void {
   });
   const items: MenuItem[] = [
     { kind: "action", action: "code.showIntentions", label: "Show Context Actions", icon: "bulb" },
-    ...(hoverItems.length ? ([{ kind: "separator" }, ...hoverItems] as MenuItem[]) : []),
     { kind: "separator" },
     // Like IDEA, Cut / Copy only with a selection.
     ...((hasSel
@@ -240,7 +224,7 @@ export function showEditorContextMenu(slot: EditorSlot, e: MouseEvent): void {
         ] as MenuItem[])),
   ];
   const phone = useFormFactor.getState().formFactor === "phone";
-  showContextMenu(e, phone ? phoneEditorMenu(slot, view, hoverItems, caretLine) : items);
+  showContextMenu(e, phone ? phoneEditorMenu(slot, view, caretLine) : items);
 }
 
 /** Context menu of a tab (IDEA's EditorTabPopupMenu). */
@@ -487,7 +471,6 @@ function localHistoryMenu(path: string, selection = false): MenuItem {
 function phoneEditorMenu(
   slot: EditorSlot,
   view: NonNullable<EditorSlot["view"]>,
-  hoverItems: MenuItem[],
   caretLine: number,
 ): MenuItem[] {
   const hasSel = !view.state.selection.main.empty;
@@ -495,7 +478,6 @@ function phoneEditorMenu(
   return [
     { kind: "action", action: "code.showIntentions", label: "Show Context Actions", icon: "bulb" },
     { kind: "action", action: "code.quickDocumentation" },
-    ...(hoverItems.length ? ([{ kind: "separator" }, ...hoverItems] as MenuItem[]) : []),
     { kind: "separator" },
     { kind: "action", action: "navigate.declaration", label: "Go to Declaration or Usages" },
     { kind: "action", action: "navigate.implementation", label: "Go to Implementation(s)" },

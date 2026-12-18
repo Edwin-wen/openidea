@@ -399,75 +399,19 @@ function GitExecutableRow() {
 
 function SvnExecutableRow() {
   const [path, setPath] = useSetting<string>("vcs.svn.executable");
-  const [detected, setDetected] = useState<string | null>(null);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const [testing, setTesting] = useState(false);
   const id = useId();
-  useEffect(() => {
-    if (!isTauri()) return;
-    void call(commands.svnVersion("")).then(
-      (info) => setDetected(info.detected),
-      () => undefined,
-    );
-  }, []);
-  const test = async () => {
-    setTesting(true);
-    setResult(null);
-    try {
-      const info = await call(commands.svnVersion(path));
-      setResult(
-        info.version && !info.error
-          ? { ok: true, text: tx`Subversion version is ${info.version}` }
-          : { ok: false, text: info.error ?? tx`Subversion was not found` },
-      );
-    } catch (e) {
-      setResult({ ok: false, text: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setTesting(false);
-    }
-  };
   return (
-    <Row
-      className={gitStyles.svnPath}
-      label="Path to Subversion executable"
-      htmlFor={id}
-      hint={
-        result ? (
-          <span className={clsx(gitStyles.testResult, result.ok ? styles.ok : styles.error)} role="status">
-            {result.text}
-          </span>
-        ) : undefined
-      }
-    >
+    <Row label="Path to Subversion executable" htmlFor={id} className={gitStyles.svnPath}>
       <Input
         id={id}
         mono
         value={path}
-        placeholder={detected ? tx`Auto-detected: ${detected}` : "Auto-detected"}
-        onChange={(e) => {
-          setPath(e.target.value);
-          setResult(null);
-        }}
+        placeholder="Auto-detected"
+        onChange={(e) => setPath(e.target.value)}
       />
-      <IconButton
-        icon="folder-open"
-        size="small"
-        title="Browse…"
-        onClick={async () => {
-          const chosen = await choosePath({ directory: false, defaultPath: path || detected || undefined });
-          if (chosen) {
-            setPath(chosen);
-            setResult(null);
-          }
-        }}
-      />
-      <Button disabled={testing || !isTauri()} onClick={() => void test()}>
-        <T>Test</T>
-      </Button>
     </Row>
   );
 }
-
 function SvnConfigDirRow() {
   const [custom] = useSetting<boolean>("vcs.svn.useCustomConfigDir");
   const [dir, setDir] = useSetting<string>("vcs.svn.configDir");

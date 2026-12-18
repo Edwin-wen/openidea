@@ -21,7 +21,6 @@ import {
   IconButton,
   Input,
   ProgressBar,
-  Select,
   T,
   showContextMenu,
   type DialogButton,
@@ -32,14 +31,6 @@ import { windowBackgroundHex } from "@/workbench/theme";
 import { WindowDialogFrame } from "@/workbench/WindowDialogFrame";
 import { openDialog } from "./dialogs";
 import { baseName, progressFraction } from "./model";
-import {
-  SvnCheckoutOptionsDialog,
-  SvnRepositoryTree,
-  chooseCheckoutDirectory,
-  relativePathOf,
-  type SvnCheckoutPlan,
-  type SvnTreeSelection,
-} from "./svnCheckout";
 import logo from "@/assets/openidea-logo.svg";
 import styles from "./clone.module.css";
 
@@ -60,16 +51,6 @@ export function cloneDirName(url: string): string {
       .filter(Boolean)
       .pop() ?? "";
   return name.replace(/[^\w.-]+/g, "-").replace(/^[.-]+/, "");
-}
-
-/** The directory a Subversion checkout of `url` gets: the project, not its `trunk`. */
-export function checkoutDirName(url: string): string {
-  const u = url
-    .trim()
-    .replace(/[?#].*$/, "")
-    .replace(/[/\\]+$/, "");
-  const project = u.replace(/\/(trunk|branches\/[^/]+|tags\/[^/]+)$/, "");
-  return cloneDirName(project);
 }
 
 /** Joins a parent directory and a child name with one separator. */
@@ -168,7 +149,7 @@ async function defaultParent(): Promise<string> {
 /** Sent by the Get from VCS window to its project window with the cloned folder. */
 export const CLONED = "openidea://clone/cloned";
 
-export function showCloneDialog(initialUrl = "", initialSystem?: "git" | "subversion") {
+export function showCloneDialog(initialUrl = "") {
   if (!isTauri()) {
     notifications().notify({
       group: "vcs",
@@ -178,8 +159,8 @@ export function showCloneDialog(initialUrl = "", initialSystem?: "git" | "subver
     return;
   }
   const inPage = () =>
-    openDialog((close) => <CloneDialog onClose={close} initialUrl={initialUrl} initialSystem={initialSystem} />);
-  if (commandSession() || initialSystem === "subversion") {
+    openDialog((close) => <CloneDialog onClose={close} initialUrl={initialUrl} />);
+  if (commandSession()) {
     inPage();
     return;
   }
@@ -187,14 +168,6 @@ export function showCloneDialog(initialUrl = "", initialSystem?: "git" | "subver
     logError("cannot open the Get from VCS window", e);
     inPage();
   });
-}
-
-/**
- * Runs a Subversion checkout chosen outside Get from VCS (the repository browser's Checkout…):
- * the dialog shows its progress and Cancel, then opens the working copy.
- */
-export function runSvnCheckout(plan: SvnCheckoutPlan) {
-  openDialog((close) => <CloneDialog onClose={close} initialUrl="" initialSystem="subversion" svnCheckout={plan} />);
 }
 
 /**
@@ -223,14 +196,14 @@ async function openCloned(dir: string, remote = useRemote.getState().session?.ta
 
 /** Notifies once a clone/checkout that was moved to background finishes. */
 export function installCloneFinishedEvents(): () => void {
-  return onIdeEvent("cloneFinished", ({ dest, vcs, error, cancelled }) => {
+  return onIdeEvent("cloneFinished", ({ dest, error, cancelled }) => {
     if (cancelled) return;
     const name = baseName(dest) || dest;
     if (error) {
       notifications().notify({
         group: "vcs",
         level: "error",
-        title: vcs === "subversion" ? tx("Checkout failed") : tx("Clone failed"),
+        title: tx("Clone failed"),
         body: error,
       });
       return;
@@ -241,7 +214,7 @@ export function installCloneFinishedEvents(): () => void {
     notifications().notify({
       group: "vcs",
       level: "info",
-      title: vcs === "subversion" ? tx`Checked out ${name}` : tx`Cloned ${name}`,
+      title: tx`Cloned ${name}`,
       body: dest,
       actions: [
         {
@@ -332,18 +305,13 @@ function Frame({ standalone, onCancel, buttons, children, sidebar }: FrameProps)
 export function CloneDialog({
   onClose,
   initialUrl,
-  initialSystem,
   standalone = false,
   onCloned,
-  svnCheckout,
 }: {
   onClose: () => void;
   initialUrl: string;
-  initialSystem?: "git" | "subversion";
   standalone?: boolean;
   onCloned?: (dir: string) => Promise<void>;
-  /** A checkout chosen already: runs as the dialog opens. */
-  svnCheckout?: SvnCheckoutPlan;
 }) {
   /** Sidebar selection: "url" (Repository URL) or a contributed source's id; each keeps its own URL. */
   const [sourceId, setSourceId] = useState("url");
@@ -354,17 +322,8 @@ export function CloneDialog({
   /** Directory edited by hand: stop deriving it from the URL. */
   const [customDir, setCustomDir] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /** Version control of the Repository URL pane: `git clone`, or `svn checkout`. */
-  const [system, setSystem] = useState<"git" | "subversion">(
-    () => initialSystem ?? (/^svn(\+ssh)?:\/\//i.test(initialUrl) ? "subversion" : "git"),
-  );
-  const svn = system === "subversion" && sourceId === "url";
   const [shallow, setShallow] = useState(false);
   const [depthInput, setDepthInput] = useState("1");
-  // Subversion: a repository location or one of its folders, then Destination Directory and
-  // SVN Checkout Options, as IntelliJ's Get from VCS.
-  const [svnSelected, setSvnSelected] = useState<SvnTreeSelection | null>(null);
-  const [svnOptions, setSvnOptions] = useState<{ url: string; dir: string; relativePath: string } | null>(null);
   const [progress, setProgress] = useState<{ line: string; fraction: number | null }>({ line: "", fraction: null });
   const [error, setError] = useState<string | null>(null);
   const [httpsRetry, setHttpsRetry] = useState<string | null>(null);
@@ -512,7 +471,7 @@ export function CloneDialog({
       else {
         const message = e instanceof Error ? e.message : String(e);
         setError(message);
-        if (!svn && isSshAccessError(message)) setHttpsRetry(httpsCloneUrl(url));
+        if (isSshAccessError(message)) setHttpsRetry(httpsCloneUrl(url));
       }
     } finally {
       request.current = null;
@@ -531,51 +490,14 @@ export function CloneDialog({
     });
   };
 
-  /** SVN Checkout Options' OK: `svn checkout --force`, as IntelliJ's. */
-  const checkOut = (plan: SvnCheckoutPlan, chosenDir?: string) =>
-    run(plan.dest, chosenDir ?? parentOf(plan.dest), (id, onOutput) =>
-      callDesktop("svn_checkout", {
-        request: id,
-        url: plan.url,
-        dest: plan.dest,
-        onOutput,
-        revision: plan.revision,
-        depth: plan.depth,
-        ignoreExternals: plan.ignoreExternals,
-        force: true,
-      }),
-    );
-
-  const pending = useRef(svnCheckout);
-  useEffect(() => {
-    const plan = pending.current;
-    pending.current = undefined;
-    if (plan) void checkOut(plan);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- a checkout handed in runs once
-  }, []);
-
-  /** Check Out: Destination Directory, then SVN Checkout Options. */
-  const chooseCheckout = async () => {
-    if (!svnSelected || busy) return;
-    const relativePath = await relativePathOf(svnSelected);
-    const chosen = await chooseCheckoutDirectory(parent);
-    if (chosen) setSvnOptions({ url: svnSelected.url, dir: chosen, relativePath });
-  };
-
   const background: DialogButton[] = busy
     ? [{ label: "Run in Background", role: "extra", onClick: moveToBackground }]
     : [];
-  const buttons: DialogButton[] = svn
-    ? [
-        ...background,
-        { label: "Check Out", role: "default", disabled: !svnSelected || busy, onClick: () => void chooseCheckout() },
-        { label: "Cancel", role: "cancel", onClick: cancel },
-      ]
-    : [
-        ...background,
-        { label: "Clone", role: "default", disabled: !!invalid || busy, onClick: () => void clone() },
-        { label: "Cancel", role: "cancel", onClick: cancel },
-      ];
+  const buttons: DialogButton[] = [
+    ...background,
+    { label: "Clone", role: "default", disabled: !!invalid || busy, onClick: () => void clone() },
+    { label: "Cancel", role: "cancel", onClick: cancel },
+  ];
   const sourceList = (
     <aside className={standalone ? styles.windowSources : styles.sidebar} aria-label={tx("Clone source")}>
       {[{ id: "url", label: "Repository URL", icon: "branch" }, ...sources].map((s) => (
@@ -601,7 +523,7 @@ export function CloneDialog({
       className={styles.form}
       onSubmit={(e) => {
         e.preventDefault();
-        void (svn ? chooseCheckout() : clone());
+        void clone();
       }}
     >
       {source ? (
@@ -611,33 +533,6 @@ export function CloneDialog({
       ) : (
         <>
           <div className={styles.fieldRow}>
-            <label htmlFor="vcs-clone-version">
-              <T>Version control:</T>
-            </label>
-            <Select
-              id="vcs-clone-version"
-              aria-label="Version control"
-              className={styles.versionSelect}
-              value={system}
-              options={[
-                { value: "git", label: "Git" },
-                { value: "subversion", label: "Subversion" },
-              ]}
-              onChange={(value) => setSystem(value === "subversion" ? "subversion" : "git")}
-              disabled={busy}
-            />
-          </div>
-
-          {svn ? (
-            <SvnRepositoryTree
-              selected={svnSelected}
-              onSelect={setSvnSelected}
-              onActivate={() => void chooseCheckout()}
-              initialUrl={initialUrl || undefined}
-              disabled={busy}
-            />
-          ) : (
-            <div className={styles.fieldRow}>
               <label htmlFor="vcs-clone-url">
                 <T>URL:</T>
               </label>
@@ -663,12 +558,10 @@ export function CloneDialog({
                   onClick={showUrlHistory}
                 />
               </div>
-            </div>
-          )}
+          </div>
         </>
       )}
 
-      {!svn && (
         <div className={styles.fieldRow}>
           <label htmlFor="vcs-clone-dir">
             <T>Directory:</T>
@@ -692,9 +585,7 @@ export function CloneDialog({
             />
           </div>
         </div>
-      )}
 
-      {!svn && (
         <div className={styles.shallowRow}>
           <Checkbox
             checked={shallow}
@@ -718,7 +609,6 @@ export function CloneDialog({
             <T>commits</T>
           </div>
         </div>
-      )}
 
       <div className={styles.feedback}>
         {busy && (
@@ -728,7 +618,7 @@ export function CloneDialog({
           </div>
         )}
         {error && <div className={styles.error}>{error}</div>}
-        {!svn && !busy && error && httpsRetry && httpsRetry === httpsCloneUrl(url) && (
+        {!busy && error && httpsRetry && httpsRetry === httpsCloneUrl(url) && (
           <div className={styles.httpsRetry}>
             <span className={styles.hint}>
               <T>
@@ -741,7 +631,7 @@ export function CloneDialog({
             </Button>
           </div>
         )}
-        {!svn && !busy && !error && url.trim() && invalid && (
+        {!busy && !error && url.trim() && invalid && (
           <div className={styles.hint}>
             <T>{invalid}</T>
           </div>
@@ -762,18 +652,6 @@ export function CloneDialog({
           </div>
         )}
       </Frame>
-      {svnOptions && (
-        <SvnCheckoutOptionsDialog
-          url={svnOptions.url}
-          dir={svnOptions.dir}
-          relativePath={svnOptions.relativePath}
-          onDone={(plan) => {
-            const chosen = svnOptions.dir;
-            setSvnOptions(null);
-            if (plan) void checkOut(plan, chosen);
-          }}
-        />
-      )}
     </>
   );
 }

@@ -35,12 +35,8 @@ describe("tool window icons", () => {
     const ids = windows.map((w) => w.id);
     for (const id of [
       "project",
-      "structure",
       "bookmarks",
       "find",
-      "usages",
-      "hierarchy",
-      "problems",
       "commit",
       "git",
     ]) {

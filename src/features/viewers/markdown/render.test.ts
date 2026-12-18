@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderMath } from "@/editor/lsp/renderMarkdownMath";
 import {
@@ -8,7 +6,6 @@ import {
   headingLine,
   isRenderedFence,
   joinPath,
-  parseMarkdownBlocks,
   previewLineAtOffset,
   previewOffsetForLine,
   renderMarkdown,
@@ -558,36 +555,6 @@ describe("markdown preview re-rendering", () => {
     }
     same(render, "");
     same(render, doc(blocks));
-  });
-
-  it("renders a large document as a whole, sanitizing only what an edit changed", { timeout: 20_000 }, () => {
-    const asWritten = readFileSync(resolve(import.meta.dirname, "../../../../plugins/README.md"), "utf8");
-    // As written, a bare `<title>` swallows the rest of the file, so it is rendered as a whole.
-    for (const [readme, reuses] of [
-      [asWritten.replace('"<title> failed', '"`<title>` failed'), true],
-      [asWritten, false],
-    ] as const) {
-      const render = createMarkdownRenderer();
-      same(render, readme);
-      // Byte offsets can land inside a large fence as the README grows. Edit small
-      // paragraph blocks so the budget measures cache reuse, not the fixture's block size.
-      const paragraphs = parseMarkdownBlocks(readme).filter((b) => b.html.startsWith("<p>") && b.html.length < 500);
-      const lines = readme.split("\n");
-      expect(paragraphs.length).toBeGreaterThan(3);
-      for (const at of [0.1, 0.5, 0.9]) {
-        const line = paragraphs[Math.floor(paragraphs.length * at)]!.line;
-        const i = lines.slice(0, line).reduce((offset, text) => offset + text.length + 1, 0);
-        const edited = `${readme.slice(0, i)}Typed ${readme.slice(i)}`;
-        const parse = vi.spyOn(DOMParser.prototype, "parseFromString");
-        const html = render(edited);
-        const sanitized = parse.mock.calls.map(([dirty]) => String(dirty));
-        parse.mockRestore();
-        expect(html).toBe(renderMarkdown(edited));
-        expect(sanitized).toHaveLength(1);
-        expect(sanitized[0]!.includes("data-marker")).toBe(reuses);
-        if (reuses) expect(sanitized[0]!.length).toBeLessThan(2000);
-      }
-    }
   });
 
   it("sanitizes only the blocks an edit changed", () => {

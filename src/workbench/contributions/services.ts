@@ -1,5 +1,4 @@
 import type { ComponentType } from "react";
-import type { DataSource } from "@/bindings";
 import { notifyEach } from "@/platform/listeners";
 import type { MenuItem } from "@/ui/Menu";
 import type { TreeReorder } from "@/ui/Tree";
@@ -173,11 +172,6 @@ export interface DatabaseSearchIndex {
 
 export interface DatabaseService {
   searchIndex(): Promise<DatabaseSearchIndex | undefined>;
-  parseJetBrainsDataSources(
-    xml: string | undefined,
-    localXml?: string,
-    home?: string,
-  ): { sources: DataSource[]; skipped: number };
   openConsole(sourceId: string, schema?: string): Promise<void>;
   /** The console with `sql` filled in, not run. */
   openConsoleWith(sourceId: string, sql: string, schema?: string): Promise<void>;

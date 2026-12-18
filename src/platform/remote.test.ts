@@ -4,7 +4,6 @@ import {
   call,
   commands,
   type ChannelFrame,
-  type ExecutionEvent,
   type ProjectInfo,
   type SearchEvent,
   type Settings,
@@ -27,48 +26,6 @@ describe("remote invoke", () => {
     expect(parsed.path).toBe("/a");
     expect(parsed.requestId).toBe(3);
     expect(channels.get(parsed.onEvent.$channel)).toBe(events);
-  });
-
-  it("routes SQL batch progress after releasing the unused local callback", async () => {
-    let next = 1;
-    const unregisterCallback = vi.fn();
-    const done: ExecutionEvent = { type: "done", error: null };
-    vi.stubGlobal("__TAURI_INTERNALS__", {
-      transformCallback: () => next++,
-      unregisterCallback,
-      async invoke(command: string, call: { cmd: string; args: string; onChannel: Channel<ChannelFrame> }) {
-        expect(command).toBe("remote_invoke");
-        expect(call.cmd).toBe("db_execute_stream");
-        const { onProgress, console, consoleManual } = JSON.parse(call.args) as {
-          onProgress: { $channel: number };
-          console: string;
-          consoleManual: boolean;
-        };
-        expect(console).toBe("/remote/console.sql");
-        expect(consoleManual).toBe(true);
-        call.onChannel.onmessage({ id: onProgress.$channel, data: JSON.stringify(done) });
-        return "null";
-      },
-    });
-    enableRemote({
-      target: { kind: "wsl", distro: "Ubuntu" },
-      root: "/remote",
-      host: "Ubuntu",
-      os: "linux",
-      commands: ["db_execute_stream"],
-    });
-    const progress = vi.fn();
-    const channel = new Channel<ExecutionEvent>(progress);
-    try {
-      expect(
-        await call(commands.dbExecuteStream(1, "test-db", [], 10, null, null, channel, "/remote/console.sql", true)),
-      ).toBeNull();
-      expect(unregisterCallback).toHaveBeenCalledExactlyOnceWith(channel.id);
-      expect(progress).toHaveBeenCalledExactlyOnceWith(done);
-    } finally {
-      disableRemote();
-      vi.unstubAllGlobals();
-    }
   });
 
   it("releases the unused local callback of any routed channel", async () => {

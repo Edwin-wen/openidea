@@ -1,3 +1,4 @@
+import type { CommitSelection } from "@/platform/commitSelection";
 /**
  * Before-commit checks, registered through one extension point (IDEA's
  * `CheckinHandler`): each check reports at most one result with a severity. An
@@ -5,7 +6,7 @@
  * is shown in the commit panel without stopping it.
  */
 import type { ReactNode } from "react";
-import type { CommitSelection, FileStatus } from "@/bindings";
+import type { FileStatus } from "@/bindings";
 import type { CommitSettingsValid, GitSettingsValid } from "@/platform/workflowSettings";
 
 export type CommitCheckSeverity = "error" | "warning" | "info";

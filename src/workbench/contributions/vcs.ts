@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { CommitSelection } from "@/bindings";
+import type { CommitSelection } from "@/platform/commitSelection";
 import { create } from "zustand";
 
 type GitLogChecksCell = ComponentType<{ root: string; revision: string }>;

@@ -1,4 +1,5 @@
-import type { ApplyCommitOptions, ApplyCommitReview, CommitSelection, StagedTextEdit, TextEdit } from "@/bindings";
+import type { CommitSelection } from "@/platform/commitSelection";
+import type { ApplyCommitOptions, ApplyCommitReview, StagedTextEdit, TextEdit } from "@/bindings";
 import { call, commands, nextRequestId } from "@/platform/ipc";
 import { workflowSettings } from "@/platform/workflowSettings";
 import { notifications } from "@/workbench/contributions";

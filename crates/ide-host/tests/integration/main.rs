@@ -20,7 +20,6 @@ mod container_php_real;
 mod container_python_real;
 mod csharpier;
 mod data_dirs;
-mod db_consoles;
 mod debug_jvm_memory_ipc;
 mod directory_sync;
 #[cfg(unix)]
@@ -28,12 +27,10 @@ mod docker_run_targets_real;
 mod external_log;
 mod gradle_linkage;
 mod groovy_excluded_classpath;
-mod ij_svn_roots;
 mod ilspy;
 mod java_analyzer_encoding;
 mod java_build;
 mod jdtls_excluded_checkout;
-mod light_edit;
 mod maven_external;
 mod maven_reload_all;
 mod mcp;
@@ -69,7 +66,6 @@ mod shared_project;
 mod spell_check;
 mod spell_dictionary;
 mod ssh_terminal;
-mod svn;
 // Runs the machine's commands with `sh`.
 #[cfg(unix)]
 mod swarm_machines;

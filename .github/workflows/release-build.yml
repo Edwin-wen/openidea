@@ -33,7 +33,9 @@ jobs:
       matrix:
         include:
           - name: macOS arm64
-            os: macos-latest
+            # Cross-compiled on the immediately available Intel pool; macos-latest (arm64)
+            # repeatedly went unassigned for 15 minutes on this fork.
+            os: macos-15-intel
             target: aarch64-apple-darwin
             lto: "off"
             codegen_units: "8"
@@ -205,8 +207,8 @@ jobs:
         include:
           - { runner: ubuntu-22.04, target: x86_64-unknown-linux-musl, os: linux, arch: x86_64 }
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, os: linux, arch: aarch64 }
-          - { runner: macos-latest, target: aarch64-apple-darwin, os: macos, arch: aarch64 }
-          - { runner: macos-latest, target: x86_64-apple-darwin, os: macos, arch: x86_64 }
+          - { runner: macos-15-intel, target: aarch64-apple-darwin, os: macos, arch: aarch64 }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin, os: macos, arch: x86_64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

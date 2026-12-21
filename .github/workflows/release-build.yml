@@ -113,21 +113,38 @@ jobs:
       - name: Compile for signing
         if: steps.signing.outputs.updater == 'true'
         run: pnpm exec tauri build --no-bundle --target ${{ matrix.target }}
-      - name: Bundle and sign
-        if: steps.signing.outputs.updater == 'true'
+      # Official builds with an Apple Developer certificate also notarize the app.
+      - name: Bundle and sign (Apple)
+        if: steps.signing.outputs.updater == 'true' && steps.signing.outputs.apple == 'true'
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          # Fork builds have no Apple Developer certificate: ad-hoc sign the .app so the
-          # updater .app.tar.gz and DMG can be produced. Official builds keep their identity.
-          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && (secrets.APPLE_SIGNING_IDENTITY || '-') || '' }}
-          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          tauriScript: bash .github/scripts/bundle-built-app.sh
+          releaseId: ${{ inputs.release_id }}
+          tagName: ${{ env.TAG }}
+          args: --target ${{ matrix.target }}
+          # The parallel builds would race on one latest.json; `updater-manifest` writes it once.
+          includeUpdaterJson: false
+      # Fork builds have the updater key but no Apple Developer certificate. Do not pass
+      # APPLE_CERTIFICATE at all: an empty value is still treated as a PKCS#12 to import.
+      # Ad-hoc signing lets the macOS .app.tar.gz, signatures and DMG be produced.
+      - name: Bundle and sign (ad-hoc macOS, Windows, Linux)
+        if: steps.signing.outputs.updater == 'true' && steps.signing.outputs.apple != 'true'
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: "-"
         with:
           tauriScript: bash .github/scripts/bundle-built-app.sh
           releaseId: ${{ inputs.release_id }}

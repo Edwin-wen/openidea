@@ -590,6 +590,35 @@ describe("Composer links", () => {
     fireEvent.click(chip);
     expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/12");
   });
+
+  it("opens a saved mention of another workspace project at its real path", () => {
+    useProject.setState({ project: { root: "/ws", workspace: { projects: ["/p", "/front"] } } as never });
+    const openFile = vi.fn();
+    provideEditorService({ openFile } as unknown as EditorService);
+    try {
+      render(
+        <ReferencedText text="@front/src/App.vue:10-12 和 @src/a.ts 和 @front/README.md" cwd="/p" projectRoot="/p" />,
+      );
+      const external = screen.getByRole("button", { name: "File reference App.vue, lines 10–12" });
+      expect(external).toHaveAttribute("data-ref-path", "/front/src/App.vue");
+      expect(external).toHaveAttribute("title", "/front/src/App.vue");
+      expect(external).toHaveTextContent("front/src/App.vue10–12");
+      const own = screen.getByRole("button", { name: "File reference a.ts" });
+      expect(own).toHaveAttribute("data-ref-path", "/p/src/a.ts");
+      expect(own).toHaveTextContent("a.ts");
+      const externalAtRoot = screen.getByRole("button", { name: "File reference README.md" });
+      expect(externalAtRoot).toHaveAttribute("data-ref-path", "/front/README.md");
+      expect(externalAtRoot).toHaveTextContent("front/README.md");
+      fireEvent.click(external);
+      expect(openFile).toHaveBeenCalledWith("/front/src/App.vue", {
+        selection: { line: 9, col: 0 },
+        focus: true,
+      });
+    } finally {
+      provideEditorService(undefined);
+      useProject.setState({ project: null });
+    }
+  });
 });
 
 describe("Composer current file", () => {

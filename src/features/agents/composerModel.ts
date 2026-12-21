@@ -336,6 +336,29 @@ export function referenceOf(roots: ReferenceRoots, abs: string): { path: string;
   return null;
 }
 
+/**
+ * Resolves a saved `@` mention to the absolute path it names. A mention whose first segment is
+ * another workspace project's folder name — the form {@link referenceOf} writes for that
+ * project — resolves from that project's root, not from the task's working directory.
+ */
+export function resolveMention(roots: ReferenceRoots, rel: string): string {
+  const normalized = rel.replace(/\\/g, "/");
+  if (normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) return resolveTyped("", normalized);
+  if (!normalized.startsWith("./") && !normalized.startsWith("../")) {
+    const slash = normalized.indexOf("/");
+    const head = slash > 0 ? normalized.slice(0, slash) : "";
+    const own = [roots.root, roots.projectRoot].map((root) => resolveTyped(root, "."));
+    if (head) {
+      for (const member of roots.members ?? []) {
+        const base = resolveTyped(member, ".");
+        if (own.includes(base) || base.slice(base.lastIndexOf("/") + 1) !== head) continue;
+        return resolveTyped(base, normalized.slice(slash + 1) || ".");
+      }
+    }
+  }
+  return resolveTyped(roots.root, normalized);
+}
+
 interface IndexMatch {
   path: string;
   relPath: string;

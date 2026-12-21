@@ -1,8 +1,8 @@
 {
   "name": "openidea",
   "private": true,
-  "description": "An open-source IDE inspired by IntelliJ IDEA",
-  "version": "0.1.61",
+  "description": "OpenIDEA Slim — a focused fork with the editor, terminal, Git, AI agent, mobile, remote development and deployment, without the IDE plugin system and auxiliary workbenches.",
+  "version": "0.1.62",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {

@@ -1,6 +1,6 @@
 [package]
 name = "openidea"
-description = "OpenIDEA desktop shell: an open-source IDE inspired by IntelliJ IDEA"
+description = "OpenIDEA Slim desktop shell: a focused fork for editing, Git, terminal, AI agents, remote development and deployment"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

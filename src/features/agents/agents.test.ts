@@ -15,6 +15,8 @@ import {
   commandChoices,
   completionAt,
   isPathQuery,
+  referenceOf,
+  resolveMention,
   resolveTyped,
   imageFromDataUrl,
   mainOptions,
@@ -429,6 +431,43 @@ describe("agent composer", () => {
     };
     expect(toPrompt({ text: "what happens here?", files: [video], images: [] }).files).toEqual(["/home/me/clip.mov"]);
     expect(canSend({ text: " ", files: [video], images: [] })).toBe(true);
+  });
+
+  it("keeps the absolute path when a mention names another workspace project", () => {
+    const roots = {
+      root: "D:/work/project1",
+      projectRoot: "D:/work/project1",
+      members: ["D:/work/project1", "C:/Users/Administrator/Downloads/temp/project2"],
+    };
+    const ref = referenceOf(roots, "C:/Users/Administrator/Downloads/temp/project2/project2.cpp");
+    expect(ref).toEqual({
+      path: "C:/Users/Administrator/Downloads/temp/project2/project2.cpp",
+      rel: "project2/project2.cpp",
+    });
+    const prompt = toPrompt({
+      text: "@project2/project2.cpp 能看到这个文件不？",
+      files: [ref!],
+      images: [],
+    });
+    expect(prompt.files).toEqual(["C:/Users/Administrator/Downloads/temp/project2/project2.cpp"]);
+    expect(prompt.text).toBe("@project2/project2.cpp 能看到这个文件不？");
+  });
+
+  it("resolves saved mentions to their own project or the named workspace project", () => {
+    const roots = {
+      root: "/worktree",
+      projectRoot: "/w/project1",
+      members: ["/w/project1", "/w/project2", "/w/front"],
+    };
+    expect(resolveMention(roots, "project1.cpp")).toBe("/worktree/project1.cpp");
+    expect(resolveMention(roots, "project2/project2.cpp")).toBe("/w/project2/project2.cpp");
+    expect(resolveMention(roots, "front/src/")).toBe("/w/front/src");
+    expect(resolveMention(roots, "./lib/a.ts")).toBe("/worktree/lib/a.ts");
+    expect(resolveMention(roots, "../shared/a.ts")).toBe("/shared/a.ts");
+    // Only a whole leading project-name segment selects another project.
+    expect(resolveMention(roots, "project2-notes/a.md")).toBe("/worktree/project2-notes/a.md");
+    expect(resolveMention(roots, "project2")).toBe("/worktree/project2");
+    expect(resolveMention(roots, "C:/Users/me/project2/a.cpp")).toBe("C:/Users/me/project2/a.cpp");
   });
 
   it("recalls history from the edge lines only", () => {

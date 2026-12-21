@@ -43,30 +43,23 @@ pub const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
 pub enum UpdateSource {
     #[default]
     Github,
+    /// Retained so settings and IPC written by older builds still deserialize. The slim fork
+    /// resolves it to [`UpdateSource::Github`] and never contacts the former CNB mirror.
     Cnb,
 }
 
 impl UpdateSource {
-    pub fn resolve(preference: &str, locale: &str, system_locale: &str) -> Self {
-        match preference {
-            "github" => return Self::Github,
-            "cnb" => return Self::Cnb,
-            _ => {}
-        }
-        let locale = locale.trim();
-        let locale = if matches!(locale, "" | "auto" | "system") { system_locale } else { locale };
-        if locale.split(['-', '_']).next().is_some_and(|base| base.eq_ignore_ascii_case("zh")) {
-            Self::Cnb
-        } else {
-            Self::Github
-        }
+    /// The slim fork ships updates from one place only: its own GitHub Releases.
+    /// Older settings may still say `cnb` or `auto`; both resolve to GitHub.
+    pub fn resolve(_preference: &str, _locale: &str, _system_locale: &str) -> Self {
+        Self::Github
     }
 }
 
 /// System Settings › Updates › Update channel: which release line updates come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateChannel {
-    /// `releases/latest`, never a prerelease, mirrored on CNB.
+    /// `releases/latest`, never a prerelease.
     Stable,
     /// The rolling `nightly` release (nightly.yml), on GitHub only.
     Nightly,
@@ -178,16 +171,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn automatic_and_manual_checks_resolve_the_same_preferred_source() {
+    fn every_saved_or_automatic_preference_uses_the_fork_release_source() {
         for (preference, locale, system, expected) in [
-            ("auto", "zh-CN", "en-US", UpdateSource::Cnb),
-            ("auto", " ZH_CN ", "en-US", UpdateSource::Cnb),
-            ("auto", "system", "zh-CN", UpdateSource::Cnb),
-            ("auto", "auto", "zh-TW", UpdateSource::Cnb),
-            ("auto", "", "zh", UpdateSource::Cnb),
+            ("auto", "zh-CN", "en-US", UpdateSource::Github),
+            ("auto", " ZH_CN ", "en-US", UpdateSource::Github),
+            ("auto", "system", "zh-CN", UpdateSource::Github),
+            ("auto", "auto", "zh-TW", UpdateSource::Github),
+            ("auto", "", "zh", UpdateSource::Github),
             ("auto", "en", "zh-CN", UpdateSource::Github),
             ("github", "zh", "zh-CN", UpdateSource::Github),
-            ("cnb", "en", "en-US", UpdateSource::Cnb),
+            ("cnb", "en", "en-US", UpdateSource::Github),
         ] {
             assert_eq!(UpdateSource::resolve(preference, locale, system), expected);
         }

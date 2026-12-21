@@ -18,7 +18,15 @@ import { ReferencedText } from "../ReferenceChip";
 import styles from "../Session.module.css";
 import { SubmitButton } from "../SubmitButton";
 import { useAgentSettings } from "@/platform/agentSettings";
-import { canSend, messageTokens, parseMention, resolveTyped, toPrompt, type FileRef } from "../composerModel";
+import {
+  canSend,
+  messageTokens,
+  parseMention,
+  resolveMention,
+  toPrompt,
+  type FileRef,
+  type ReferenceRoots,
+} from "../composerModel";
 import { prependImagePrompt } from "../composerImages";
 import { formatDuration, formatSentAt, userMessageText } from "../conversation";
 import { isSignInErrorMessage, useAgentErrorText } from "../loginHint";
@@ -228,7 +236,7 @@ function EntryView({
             <T>Task from the parent agent</T>
           </div>
           <div className={styles.user}>
-            <ReferencedText text={entry.text} cwd={task.cwd} />
+            <ReferencedText text={entry.text} cwd={task.cwd} projectRoot={task.projectRoot} />
           </div>
         </div>
       ) : (
@@ -523,7 +531,7 @@ export function UserMessage({
         />
       ) : (
         <div ref={bubbleRef} className={styles.user}>
-          <ReferencedText text={text} cwd={task.cwd} names={names} />
+          <ReferencedText text={text} cwd={task.cwd} projectRoot={task.projectRoot} names={names} />
           <ImageStrip images={images} />
           {files.length > 0 && (
             <div className={styles.attachments}>
@@ -543,7 +551,7 @@ export function UserMessage({
 }
 
 /** File mentions already written in `text`, so they render as chips while editing. */
-function mentionFilesOf(text: string, cwd: string): FileRef[] {
+function mentionFilesOf(text: string, roots: ReferenceRoots): FileRef[] {
   const seen = new Set<string>();
   const out: FileRef[] = [];
   for (const token of messageTokens(text)) {
@@ -551,7 +559,7 @@ function mentionFilesOf(text: string, cwd: string): FileRef[] {
     const mention = parseMention(token.value);
     if (!mention || seen.has(mention.rel)) continue;
     seen.add(mention.rel);
-    out.push({ path: resolveTyped(cwd, mention.rel), rel: mention.rel });
+    out.push({ path: resolveMention(roots, mention.rel), rel: mention.rel });
   }
   return out;
 }
@@ -589,7 +597,11 @@ function MessageEditor({
   const cardRef = useRef<HTMLDivElement>(null);
   const [initialSnapshot] = useState(() => ({
     text: initial,
-    files: mentionFilesOf(initial, task.cwd),
+    files: mentionFilesOf(initial, {
+      root: task.cwd,
+      projectRoot: fullTask?.projectRoot ?? task.projectRoot ?? project?.root ?? task.cwd,
+      members: project?.workspace?.projects,
+    }),
     images: initialImages,
   }));
 

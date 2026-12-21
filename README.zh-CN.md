@@ -1,109 +1,78 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="src-tauri/icons/source/openidea-wordmark-dark.svg">
-    <img src="src-tauri/icons/source/openidea-wordmark.svg" alt="OpenIDEA" height="56">
-  </picture>
-</p>
+# OpenIDEA Slim（精简版）
 
-<p align="center">
-  你熟悉的 IDE，用 Rust 重新打造。
-</p>
+OpenIDEA Slim 是 [OpenIDEA](https://github.com/l0ng-ai/openidea) 的社区精简分支。它保留了“打开目录、浏览和编辑所有类型文件、使用 Git、与右侧智能体协作”的完整主链路，并继续保留终端、手机端、远程开发和部署能力；移除了与这条主链路无关的大型独立工具及 IDE 插件系统。
 
-<p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="README.tr.md">Türkçe</a> · <a href="README.ru.md">Русский</a> · <a href="README.ja.md">日本語</a>
-</p>
+本仓库的发布、自动更新和远程服务器下载均只指向当前 fork：
 
-<p align="center">
-  <a href="https://github.com/l0ng-ai/openidea/releases/latest"><b>下载</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://openidea.sh/zh">官网</a>
-  &nbsp;·&nbsp;
-  <a href="https://openidea.sh/zh/introduction">文档</a>
-  &nbsp;·&nbsp;
-  <a href="#性能对比">性能对比</a>
-  &nbsp;·&nbsp;
-  <a href="#插件">插件</a>
-  &nbsp;·&nbsp;
-  <a href="#社区">社区</a>
-  &nbsp;·&nbsp;
-  <a href="#赞助">赞助</a>
-</p>
+- 仓库：<https://github.com/Edwin-wen/openidea>
+- 发布与下载：<https://github.com/Edwin-wen/openidea/releases>
+- 问题反馈：<https://github.com/Edwin-wen/openidea/issues>
 
-https://github.com/user-attachments/assets/234dd54c-1255-4b3a-b35c-533d78d737c0
+> 本项目与 JetBrains 无关。上游 OpenIDEA 及其贡献者保留各自权利，本项目遵循 Apache-2.0 许可证。
 
-OpenIDEA 把 IntelliJ IDEA 的使用方式（快捷键、工具窗口、随处搜索的习惯）带到一个以 Rust
-为核心的原生桌面应用里。
+## 精简版保留了什么
 
-编辑器、代码洞察、调试器、Git、终端、数据库客户端和 HTTP 客户端，支持 60 多种语言。
-提供 macOS、Windows 和 Linux 版本。
+- **打开与切换项目**：打开不同目录的本地项目、多项目工作区、最近项目、项目信任和设置。
+- **完整编辑能力**：CodeMirror 编辑器、文件树和全部文件操作、内置语言定义与语法高亮、LSP 代码智能、搜索、书签、预览器、重构和编辑体验增强（Vim、模板/Emmet、宏、TODO、临时文件、颜色预览等）。
+- **终端**：内置终端及其命令补全、通知等能力。
+- **纯 Git**：Git 状态、暂存、提交、日志、分支、合并、变基、克隆、工作树、差异比较、冲突处理等全部原生 Git 操作。
+- **右侧智能体**：Agent 面板、会话管理、模型服务、MCP、Agent Plugins、技能、记忆、自动化，以及跨项目 `@` 文件引用。
+- **手机端、远程开发和部署**：手机配对与远程连接、SSH、远程开发、远程容器/WSL、端口转发和部署。
+- **智能体附带的内部能力**：例如 GitHub PR/Issue 元信息查询和 `github_auth` 仍保留，仅用于智能体上下文和 Git 凭据，不包含独立的 GitHub PR/Review 工具窗口。
 
-在 macOS 上也可以用 Homebrew 安装：
+## 精简了哪些模块
+
+以下用户功能、前后端实现及其专属测试、文案和依赖已从本分支删除：
+
+| 类别 | 移除内容 |
+| --- | --- |
+| IDE 插件系统 | `features/plugins` 插件市场与运行时、`ide-plugin`（Wasmtime）、`ide-extension`、插件宿主与 `openidea-plugin` CLI、`wit/`、根 `sdk/`、`plugins/` 示例插件；插件主题/图标/语言/格式化器/运行目标/Hover Actions 等扩展钩子。`crates/ide-sdk` 是工具链发现服务，不属于插件系统，继续保留。 |
+| 数据库工具 | Database 工具窗口、SQL 数据源管理、`ide-db`、MCP 数据库工具、JetBrains 设置导入中的数据库数据源。 |
+| HTTP / GraphQL 工具 | HTTP Client、GraphQL 控制台及宿主相关命令。`.http/.rest` 语法高亮迁入编辑器核心；`ide-http` 作为共享网络库保留给智能体和远程连接。 |
+| Notebook / Python 交互 | Notebook/Jupyter 内核与编辑器、Plots 绘图、Python Console、Python Packages、pytest 工具窗口，以及绘图相关的 matplotlib 后端注入。 |
+| 代码分析与性能工具 | 独立 Analysis / Code Insight / Dependencies 服务、Coverage 覆盖率、Profiler 性能分析。 |
+| 语言框架专属增强 | Django、Jinja、Rails、ASP.NET、Thymeleaf、Cucumber、JNI、Libraries（外部库提示）等独立工具/分析模块。这些语言的基础语法高亮仍由编辑器核心和 `languages/` 提供。 |
+| Run / Debug / Build 工具窗口 | Run、Run Anything、Build、Build Tools（Maven/Gradle/sbt 工具窗口）、Debugger、Services、Logcat、Unity、.NET 等前端工具窗口。为保留的智能体、远程开发和 LSP 提供通用能力的底层 Rust crate 仍保留。 |
+| 非 Git 版本控制 | SVN 前后端、Perforce 前后端、GitHub PR/Review 独立界面与设置。仅保留 Git 和上述智能体/Git 凭据共享能力。 |
+| 其他工具 | 内嵌浏览器预览前端、Performance 面板、What's New 页面等；远程开发资源面板需要的通用格式化/轮询辅助代码保留。 |
+
+更底层的 `ide-dap`、`ide-jdwp`、`ide-heap`、`ide-jvm-attach`、`ide-streams`、`ide-run`、`ide-build`、`ide-flutter` 等仍被保留的远程开发、智能体或 LSP 链路引用，因此不是用户可见的独立工具入口，但当前版本尚未把它们的共享运行时完全拆出。
+
+## 本分支的改进
+
+- **跨项目 `@` 文件引用**：多项目工作区中引用其他项目的文件时，发送给智能体的消息附带真实绝对路径；用户消息中的引用 chip 可点击打开真实文件、显示项目前缀，并在悬停时显示绝对路径。
+- **三平台文件管理器集成**：发布版启动时为当前用户注册“以 OpenIDEA 打开”入口。
+  - Windows：Explorer 中目录、磁盘根目录和目录空白背景的右键菜单。
+  - macOS：Finder 快速操作“以 OpenIDEA 打开”和“以 OpenIDEA 打开当前文件夹”。
+  - Linux：KDE Dolphin 服务菜单、Nemo/Caja 文件夹动作和 Nautilus 脚本。不同桌面环境和文件管理器对背景菜单的支持由其实现决定。
+  - 可通过环境变量 `OPENIDEA_DISABLE_SHELL_INTEGRATION=1` 关闭自动注册；调试构建不会修改系统菜单。
+- **独立更新源**：应用更新只读取当前 fork 的 `releases/latest/download/latest.json`，远程开发服务器也只从本 fork 的 Releases 下载；更新包使用本 fork 的签名密钥校验。
+
+## 构建
+
+需要 Node.js 22、pnpm 11、Rust stable 和对应平台的 Tauri 系统依赖。
 
 ```bash
-brew install --cask l0ng-ai/tap/openidea
+pnpm install --frozen-lockfile
+pnpm build
+pnpm tauri build --no-bundle
 ```
 
-## 项目赞助商
+- 独立可执行文件：`target/release/openidea.exe`（Windows）、`target/release/openidea`（macOS/Linux）。
+- 需要安装包时去掉 `--no-bundle`，或直接使用 Releases 中由 GitHub Actions 构建的 Windows MSI/NSIS 与便携 ZIP、macOS `.app.tar.gz`/DMG、Linux AppImage/deb/rpm。
+- 开发调试使用 `pnpm tauri dev`；`target/debug` 下的开发壳依赖 Vite，不可脱离开发服务器直接运行。
 
-<table>
-  <tr>
-    <td width="180" align="center"><a href="https://openidea.hualong-ai.com/"><img src=".github/assets/hualong.png" alt="华龙算力" width="150"></a></td>
-    <td>感谢 <strong>华龙算力（HuaLongAI）</strong> 赞助本项目！<br>华龙算力是一家稳定、高效的 API 中转服务商，主营 Codex、DeepSeek 与 Claude 系列模型。100% 官方源直供，不掺假，平均 SLA 高于 99.2%。计费透明，Token 级账单可逐笔核验，支持企业合同与发票。 <a href="https://openidea.hualong-ai.com/">通过 OpenIDEA 专属链接注册，即可获赠 2 美元使用额度。</a></td>
-  </tr>
-</table>
+## 发布
 
-## 性能对比
+推送形如 `v0.1.62` 的版本标签会触发 `.github/workflows/release.yml`：
 
-在缓存已预热的情况下打开 [freqtrade](https://github.com/freqtrade/freqtrade)（Python，约 770 个文件），
-取 5 次运行的中位数：
+1. 校验标签与 `src-tauri/tauri.conf.json` 中的版本一致，并创建草稿 Release。
+2. 在 Windows、macOS、Linux 上构建桌面安装包、便携包和远程开发服务器。
+3. 使用仓库 Secrets 中的 `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 签名桌面更新包与服务器包，并生成指向本 fork 的 `latest.json`。
+4. 所有平台构建成功后发布 Release。
 
-|                       | OpenIDEA       | IntelliJ IDEA 2026.2.3 |
-| --------------------- | -------------- | ---------------------- |
-| 显示项目窗口          | **0.9 s**      | 3.1 s                  |
-| 就绪（CPU 平稳）      | **1.1 s**      | 13.2 s                 |
-| 内存（USS，所有进程） | **169 MB**     | 2011 MB                |
-| 就绪前消耗的 CPU 时间 | **2.4 s**      | 47.9 s                 |
-| 空闲 CPU              | 单核的 **4 %** | 单核的 7 %             |
-| 退出                  | **0.3 s**      | 5.9 s                  |
-
-测试使用 `main` 分支的 OpenIDEA release 构建，以及默认设置和插件的 IDEA，环境为 Windows 11、
-32 核 AMD、62 GB 内存。IDEA 对 Python 的分析更深入，所以两边的“就绪”并不代表完成了同样多的工作。
-两者都以相同方式从外部测量：可以用 [`perf/compare`](perf/compare) 在自己的机器和项目上复现。
-
-## 插件
-
-插件可以添加操作、补全、快速修复、工具窗口、自定义编辑器、主题、文件图标和语言。插件以沙箱化的
-WebAssembly 组件运行；主题、图标主题和语言无需编写代码。
-
-在“设置 › 插件”中安装，或用 `openidea-plugin new` 创建自己的插件：参见
-[编写 OpenIDEA 插件](https://openidea.sh/zh/plugins)。插件 API 目前仍是预览版。
-
-## 社区
-
-- [Discord](https://discord.gg/AsZqMgxZm)：提问、反馈和版本发布消息。
-- QQ 群（群号 `959996167`），扫码加入：
-
-  <img src=".github/assets/qq-group-qr.png" alt="OpenIDEA QQ 群二维码" width="200">
-
-- 微信群，扫码加入：
-
-  <img src=".github/assets/wechat-group-8.png" alt="微信群二维码" width="200">
-
-- 参与贡献：参见 [CONTRIBUTING.md](CONTRIBUTING.md) 和[贡献者文档](https://openidea.sh/zh/contribute/setup)。
-
-## 赞助
-
-如果 OpenIDEA 帮你节省了时间，可以通过支付宝或微信支付支持它的开发。
-
-<table>
-  <tr>
-    <td align="center"><img src=".github/assets/sponsor-alipay.png" alt="支付宝收款码" width="200"><br>支付宝</td>
-    <td align="center"><img src=".github/assets/sponsor-wechat.png" alt="微信支付收款码" width="200"><br>微信支付</td>
-  </tr>
-</table>
+更新签名私钥与密码只保存在本地用户目录和 GitHub Actions Secrets 中，不要提交到仓库。
 
 ## 许可证
 
-[Apache 2.0](LICENSE)。随附的第三方资源列在 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) 中。
-
-<sub>与 JetBrains 无关联。IntelliJ IDEA 是 JetBrains s.r.o. 的商标。</sub>
+[Apache-2.0](LICENSE)。第三方组件许可见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

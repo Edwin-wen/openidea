@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OpenIDEA",
-  "version": "0.1.61",
+  "version": "0.1.62",
   "identifier": "ai.l0ng.openidea",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -37,8 +37,8 @@
     "category": "DeveloperTool",
     "copyright": "Copyright © 2026 OpenIDEA contributors",
     "license": "Apache-2.0",
-    "shortDescription": "An open-source IDE inspired by IntelliJ IDEA",
-    "longDescription": "OpenIDEA is an open-source IDE inspired by IntelliJ IDEA. Not affiliated with JetBrains.",
+    "shortDescription": "OpenIDEA Slim — a focused editor, Git, terminal and AI-agent IDE fork",
+    "longDescription": "OpenIDEA Slim is a community fork of OpenIDEA. It keeps the editor, syntax highlighting, terminal, Git, AI agent, mobile, remote development and deployment, while removing the IDE plugin system, database and HTTP clients, notebooks, coverage/profiler, and non-Git VCS integrations. Not affiliated with JetBrains.",
     "macOS": {
       "entitlements": "./Entitlements.plist",
       "minimumSystemVersion": "11.0"
@@ -47,8 +47,8 @@
   "mainBinaryName": "openidea",
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFCOUU0MUFFOUY4NzZCNkQKUldSdGE0ZWZya0dlRzNnRFJUR2loUVdNZ1BmamxkNzFoaWNPUTBsRmI0cjhxZFRqQURybkMwakEK",
-      "endpoints": ["https://github.com/l0ng-ai/openidea/releases/latest/download/latest.json"]
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQxODYwRTZGRTc5NDJDOUEKUldTYUxKVG5idzZHUVJiWGJjRGU4ODVxS1FGNm5nQ2RwWmNNSlR6c1N5WG53QWFGTHh5ems2Tm8K",
+      "endpoints": ["https://github.com/Edwin-wen/openidea/releases/latest/download/latest.json"]
     }
   }
 }

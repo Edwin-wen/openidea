@@ -9,14 +9,12 @@ use ide_core::{IdeError, IdeResult};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const RELEASES: &str = "https://github.com/l0ng-ai/openidea/releases/download";
-/// The CNB copy of every published release (`cnb-mirror.yml`), the updater's other source.
-const CNB_RELEASES: &str = "https://cnb.cool/l0ng-ai/openidea/-/releases/download";
+const RELEASES: &str = "https://github.com/Edwin-wen/openidea/releases/download";
 
 /// Where [`fetch`] downloads a server from.
 #[derive(Clone, Debug, Default)]
 pub struct ReleaseSource {
-    /// Try the CNB mirror before GitHub (the app's update source is CNB).
+    /// Kept for wire compatibility with older desktops; the fork has one download host.
     pub prefer_mirror: bool,
     /// The updater's minisign public key (tauri.conf.json `plugins.updater.pubkey`). Releases
     /// sign each server archive with the updater key, so a signed archive verifies whichever
@@ -25,8 +23,8 @@ pub struct ReleaseSource {
 }
 
 impl ReleaseSource {
-    fn bases(&self) -> [&'static str; 2] {
-        if self.prefer_mirror { [CNB_RELEASES, RELEASES] } else { [RELEASES, CNB_RELEASES] }
+    fn bases(&self) -> [&'static str; 1] {
+        [RELEASES]
     }
 }
 
@@ -103,7 +101,7 @@ pub fn fetch(
 #[allow(clippy::too_many_arguments)]
 fn fetch_signed(
     http: &Http,
-    bases: [&str; 2],
+    bases: [&str; 1],
     version: &str,
     name: &str,
     pubkey: &str,
@@ -226,11 +224,12 @@ mod tests {
     }
 
     #[test]
-    fn the_preferred_source_comes_first() {
+    fn every_server_archive_comes_from_the_fork() {
         let github = ReleaseSource::default();
-        assert_eq!(github.bases(), [RELEASES, CNB_RELEASES]);
+        assert_eq!(github.bases(), [RELEASES]);
         let cnb = ReleaseSource { prefer_mirror: true, updater_pubkey: None };
-        assert_eq!(cnb.bases(), [CNB_RELEASES, RELEASES]);
+        assert_eq!(cnb.bases(), [RELEASES]);
+        assert!(RELEASES.contains("/Edwin-wen/openidea/"));
     }
 
     #[test]

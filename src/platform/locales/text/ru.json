@@ -5556,8 +5556,6 @@
   "Check for updates automatically": "Проверять обновления автоматически",
   "At startup and every 4 hours while OpenIDEA runs. Each new version is announced once per session.": "При запуске и каждые 4 часа во время работы OpenIDEA. О каждой новой версии сообщается один раз за сеанс.",
   "Checking for updates…": "Проверка обновлений…",
-  "Where updates are downloaded from. If it can't be reached, the other source is tried.": "Откуда загружаются обновления. Если этот источник недоступен, используется другой.",
-  "CNB (China mirror)": "CNB (зеркало в Китае)",
   "Update channel": "Канал обновлений",
   "Stable": "Стабильный",
   "Nightly": "Ночной",

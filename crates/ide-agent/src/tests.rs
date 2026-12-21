@@ -3653,6 +3653,31 @@ fn prompts_become_acp_content_blocks() {
 }
 
 #[test]
+fn generic_acp_prompts_spell_out_absolute_reference_paths() {
+    let prompt = AgentPrompt {
+        text: "@project2/project2.cpp 能看到这个文件不？".into(),
+        files: vec![IpcPath(PathBuf::from("D:/work/temp/project2/project2.cpp"))],
+        ..Default::default()
+    };
+    let content = blocks(&generic_acp_prompt(&prompt), &[]);
+    assert_eq!(
+        content[0],
+        json!({
+            "type": "text",
+            "text": "@project2/project2.cpp 能看到这个文件不？\n\nReferenced files (absolute paths; use these paths as written):\n- D:/work/temp/project2/project2.cpp"
+        })
+    );
+    assert_eq!(
+        content[1],
+        json!({"type": "resource_link", "uri": "file:///D:/work/temp/project2/project2.cpp", "name": "project2.cpp"})
+    );
+    // The normalized prompt is only the wire representation; display and history keep the original text.
+    assert_eq!(prompt.text, "@project2/project2.cpp 能看到这个文件不？");
+    let plain = AgentPrompt { text: "hello".into(), ..Default::default() };
+    assert_eq!(generic_acp_prompt(&plain), plain);
+}
+
+#[test]
 fn inline_images_are_distinct_content_blocks_in_text_order() {
     let older: AgentImage = serde_json::from_value(json!({"mimeType":"image/png", "data":"AAA", "name":null})).unwrap();
     assert!(older.inline_number.is_none());

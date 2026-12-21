@@ -32,6 +32,8 @@ mod remote_container;
 mod remote_dev;
 mod remote_iroh;
 mod remote_wsl;
+#[allow(dead_code)]
+mod shell_integration;
 mod system_notifications;
 
 mod state;
@@ -263,6 +265,14 @@ pub fn run() {
             state.host.mcp.apply(&state.host);
             let port = state.host.global_settings.effective().debugger.built_in_server_port;
             state.built_in_server.apply(app.handle().clone(), state.host.clone(), port);
+        }
+        // Release builds register the current user's file-manager folder actions. Debug builds
+        // and managed environments can opt out so development never rewrites desktop entries.
+        #[cfg(not(debug_assertions))]
+        if std::env::var_os(shell_integration::DISABLE_ENV).is_none()
+            && let Err(error) = shell_integration::install()
+        {
+            tracing::warn!(%error, "file-manager context menu integration was not installed");
         }
         #[cfg(windows)]
         if let Err(error) = windows::allow_external_launches(app.handle()) {

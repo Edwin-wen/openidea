@@ -14,7 +14,7 @@ import { openExternalUrl } from "@/platform/openUrl";
 import { tx, useTx } from "@/platform/i18n";
 import { call, commands } from "@/platform/ipc";
 import { isImagePath } from "@/platform/fileTypes";
-import { basename } from "@/platform/project";
+import { basename, useProject } from "@/platform/project";
 import { copyText, fileIconName, Icon } from "@/ui";
 import { editorService } from "@/workbench/contributions";
 import {
@@ -24,8 +24,10 @@ import {
   linesLabel,
   messageTokens,
   parseMention,
+  resolveMention,
   resolveTyped,
   type Mention,
+  type ReferenceRoots,
 } from "./composerModel";
 import { linkInfo, linkSpans, type LinkKind } from "./composerLinks";
 import styles from "./ReferenceChip.module.css";
@@ -171,7 +173,7 @@ function ariaLabel(m: Mention): string {
 }
 
 /** A reference in a sent message. */
-export function ReferenceChip({ path, mention }: { path: string; mention: Mention }) {
+export function ReferenceChip({ path, mention, label }: { path: string; mention: Mention; label?: string }) {
   const [missing, setMissing] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -187,11 +189,12 @@ export function ReferenceChip({ path, mention }: { path: string; mention: Mentio
       data-ref-path={path}
       data-ref-rel={mention.rel}
       data-ref-lines={mention.lines ? linesLabel(mention.lines) : undefined}
+      title={path}
       aria-label={ariaLabel(mention)}
       onClick={() => openReference(path, mention)}
     >
       <Icon name={iconOf(mention)} size={14} />
-      <span className={styles.name}>{nameOf(mention)}</span>
+      <span className={styles.name}>{label ?? nameOf(mention)}</span>
       {mention.lines && <span className={styles.lines}>{linesLabel(mention.lines)}</span>}
     </button>
   );
@@ -202,7 +205,19 @@ export function ReferenceChip({ path, mention }: { path: string; mention: Mentio
  * `cwd` is the directory references resolve in.
  */
 /** `names` are `@` mentions of swarm members, which stay text instead of becoming file chips. */
-export function ReferencedText({ text, cwd, names }: { text: string; cwd: string; names?: ReadonlySet<string> }) {
+export function ReferencedText({
+  text,
+  cwd,
+  projectRoot,
+  names,
+}: {
+  text: string;
+  cwd: string;
+  projectRoot?: string | null;
+  names?: ReadonlySet<string>;
+}) {
+  const members = useProject((s) => s.project?.workspace?.projects);
+  const roots: ReferenceRoots = { root: cwd, projectRoot: projectRoot ?? cwd, members };
   const [root, setRoot] = useState<HTMLSpanElement | null>(null);
   useReferenceHover(root);
   const all = text.split("\n");
@@ -240,26 +255,26 @@ export function ReferencedText({ text, cwd, names }: { text: string; cwd: string
         // A block ends its own line: the paragraph after it starts without an empty one.
         const body = n > 0 ? block.text.replace(/^\n/, "") : block.text;
         // oxlint-disable-next-line react/no-array-index-key -- blocks can repeat; position is the identity
-        return <Fragment key={n}>{inline(body, cwd, names)}</Fragment>;
+        return <Fragment key={n}>{inline(body, roots, names)}</Fragment>;
       })}
     </span>
   );
 }
 
-function inline(text: string, cwd: string, names?: ReadonlySet<string>): ReactNode[] {
+function inline(text: string, roots: ReferenceRoots, names?: ReadonlySet<string>): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   for (const link of linkSpans(text)) {
-    out.push(...mentions(text.slice(last, link.from), cwd, out.length, names));
+    out.push(...mentions(text.slice(last, link.from), roots, out.length, names));
     out.push(<LinkChip key={out.length} url={link.url} label={link.label} />);
     last = link.to;
   }
-  out.push(...mentions(text.slice(last), cwd, out.length, names));
+  out.push(...mentions(text.slice(last), roots, out.length, names));
   return out;
 }
 
 /** `text` with its references as chips and `/commands` tagged; keys count on from `key`. */
-function mentions(text: string, cwd: string, key: number, names?: ReadonlySet<string>): ReactNode[] {
+function mentions(text: string, roots: ReferenceRoots, key: number, names?: ReadonlySet<string>): ReactNode[] {
   if (!text) return [];
   return messageTokens(text).map((token, n) => {
     const i = key + n;
@@ -277,8 +292,11 @@ function mentions(text: string, cwd: string, key: number, names?: ReadonlySet<st
     if (!mention)
       // oxlint-disable-next-line react/no-array-index-key -- tokens can repeat; position is the identity
       return <Fragment key={i}>{token.value}</Fragment>;
+    const path = resolveMention(roots, mention.rel);
+    // Another workspace project's chip names that project, so two `src/index.ts` files stay distinguishable.
+    const label = path === resolveTyped(roots.root, mention.rel) ? undefined : mention.rel.replace(/\/$/, "");
     // oxlint-disable-next-line react/no-array-index-key -- tokens can repeat; position is the identity
-    return <ReferenceChip key={i} path={resolveTyped(cwd, mention.rel)} mention={mention} />;
+    return <ReferenceChip key={i} path={path} mention={mention} label={label} />;
   });
 }
 
@@ -326,7 +344,7 @@ export function referenceHover(root: HTMLElement): () => void {
     head.append(iconNode(iconOf(mention), 14));
     const name = document.createElement("span");
     name.className = styles.cardPath!;
-    name.textContent = rel.replace(/\/$/, "");
+    name.textContent = path;
     head.append(name);
     const meta = document.createElement("span");
     meta.className = styles.cardMeta!;

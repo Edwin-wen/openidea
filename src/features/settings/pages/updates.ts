@@ -32,11 +32,10 @@ const IDE_UPDATES: SectionSpec = {
       kind: "select",
       key: "general.updateSource",
       label: "Update source",
-      hint: "Where updates are downloaded from. If it can't be reached, the other source is tried.",
+      hint: "Updates are downloaded from this fork's GitHub Releases.",
       options: [
         { value: "auto", label: "Automatic" },
         { value: "github", label: "GitHub" },
-        { value: "cnb", label: "CNB (China mirror)" },
       ],
     },
     {
@@ -75,7 +74,7 @@ const LANGUAGE_SERVER_UPDATES: SectionSpec = {
   ],
 };
 
-const IDE_KEYWORDS = ["upgrade", "version", "GitHub", "CNB", "channel", "nightly", "stable"];
+const IDE_KEYWORDS = ["upgrade", "version", "GitHub", "channel", "nightly", "stable"];
 const LANGUAGE_SERVER_KEYWORDS = ["language server", "LSP", "debugger", "download"];
 
 /** System Settings › Updates; without OpenIDEA's own updates (`ide` false) only the language servers' section. */

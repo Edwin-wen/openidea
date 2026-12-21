@@ -616,7 +616,6 @@
   "CMake Configure": "CMake Configure",
   "CMake Install": "CMake Install",
   "CMake builds require configure/build prerequisites": "CMake builds require configure/build prerequisites",
-  "CNB (China mirror)": "CNB (China mirror)",
   "CPU": "CPU",
   "CPU and memory limit removal will take effect on the next Rebuild Container.": "CPU and memory limit removal will take effect on the next Rebuild Container.",
   "CPU limit ({req}) exceeds what the Docker VM has ({max}).": "CPU limit ({req}) exceeds what the Docker VM has ({max}).",
@@ -4768,7 +4767,6 @@
   "Where Its Button Is": "Where Its Button Is",
   "Where a swarm's members run and which agents they can be. How many members a task needs and who reviews is up to the coordinator: say it in your request.": "Where a swarm's members run and which agents they can be. How many members a task needs and who reviews is up to the coordinator: say it in your request.",
   "Where the debugger can do it without suspending (JavaScript). A watch with side effects runs again on each refresh.": "Where the debugger can do it without suspending (JavaScript). A watch with side effects runs again on each refresh.",
-  "Where updates are downloaded from. If it can't be reached, the other source is tried.": "Where updates are downloaded from. If it can't be reached, the other source is tried.",
   "While plugged into AC power": "While plugged into AC power",
   "While the agent works, sending": "While the agent works, sending",
   "White": "White",
@@ -5245,5 +5243,6 @@
   "{runCountDisplay} runs": "{runCountDisplay} runs",
   "Resize inspector": "Resize inspector",
   "Found node_modules in an ancestor directory outside this project ({path}). TypeScript's language server indexes ancestor node_modules, which can cause high memory usage and unrelated auto-imports. Move or remove it if it is not needed, then restart the language server.": "Found node_modules in an ancestor directory outside this project ({path}). TypeScript's language server indexes ancestor node_modules, which can cause high memory usage and unrelated auto-imports. Move or remove it if it is not needed, then restart the language server.",
-  "Use small font for labels": "Use small font for labels"
+  "Use small font for labels": "Use small font for labels",
+  "Updates are downloaded from this fork's GitHub Releases.": "Updates are downloaded from this fork's GitHub Releases."
 }

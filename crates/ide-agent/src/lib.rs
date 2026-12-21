@@ -8523,7 +8523,11 @@ impl Task {
         } else {
             Vec::new()
         };
-        blocks(prompt, &contents)
+        if live.driver == provider::Driver::Acp {
+            blocks(&generic_acp_prompt(prompt), &contents)
+        } else {
+            blocks(prompt, &contents)
+        }
     }
 
     /// What a failed request means for the user: signed out, out of quota, or the agent's message.
@@ -10635,6 +10639,23 @@ fn asked_questions(params: &Value) -> (Vec<AgentQuestion>, bool) {
         }
     }
     (Vec::new(), false)
+}
+
+/// The prompt for a generic ACP agent. The native adapters turn `resource_link` blocks into
+/// absolute paths themselves; other agents may only read text blocks. Spell the paths out in
+/// the text so a workspace reference such as `@project2/file` is not resolved against the
+/// task's working directory. The stored prompt stays untouched.
+fn generic_acp_prompt(prompt: &AgentPrompt) -> AgentPrompt {
+    if prompt.files.is_empty() {
+        return prompt.clone();
+    }
+    let mut wire = prompt.clone();
+    wire.text.push_str("\n\nReferenced files (absolute paths; use these paths as written):");
+    for file in &prompt.files {
+        wire.text.push_str("\n- ");
+        wire.text.push_str(&file.0.to_string_lossy());
+    }
+    wire
 }
 
 /// ACP content blocks, with text and inline images in prompt order. File references and

@@ -210,25 +210,29 @@ describe("Install and Restart", () => {
     expect(undoRecord).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    ["a failed", "unavailable", "github", "CNB", "cnb"],
-    ["a failed", "unavailable", "cnb", "GitHub", "github"],
-    ["a cancelled (likely slow)", "cancelled", "cnb", "GitHub", "github"],
-  ])("offers %s download from %s again from the other source", async (_case, kind, from, label, to) => {
-    useProject.setState({ settings: { general: { updateSource: from }, appearance: {} } as unknown as Settings });
+  it("offers only a retry from the fork when the download fails", async () => {
+    useProject.setState({ settings: { general: { updateSource: "github" }, appearance: {} } as unknown as Settings });
     const first = installUpdate("0.1.22");
-    install.resolve({ status: "error", error: { kind, message: kind } });
+    install.resolve({ status: "error", error: { kind: "unavailable", message: "unavailable" } });
     await first;
     const action = notes.at(-1)!.actions!.at(-1)!;
-    expect(action.label).toBe(`Retry with ${label}`);
+    expect(notes.at(-1)!.actions!.map((a) => a.label)).toEqual(["Retry"]);
 
     install = deferred();
     action.run();
     await tick();
-    expect(settingsSet).toHaveBeenCalledWith("global", "general.updateSource", JSON.stringify(to));
-    expect(appInstallUpdate.mock.calls.at(-1)![0]).toBe(to);
+    expect(appInstallUpdate.mock.calls.at(-1)![0]).toBe("github");
     install.resolve(ok(null));
     await tick();
+  });
+
+  it("offers no mirror retry when the download is cancelled", async () => {
+    useProject.setState({ settings: { general: { updateSource: "github" }, appearance: {} } as unknown as Settings });
+    const first = installUpdate("0.1.22");
+    install.resolve({ status: "error", error: { kind: "cancelled", message: "cancelled" } });
+    await first;
+    expect(notes.at(-1)).toMatchObject({ level: "info", title: "Update cancelled", key: UPDATE_KEY });
+    expect(notes.at(-1)!.actions).toBeUndefined();
   });
 });
 
@@ -468,13 +472,13 @@ describe("updateSource", () => {
     useProject.setState({ settings: { general: { updateSource }, appearance: { locale } } as unknown as Settings });
 
   it.each([
-    ["auto", "zh", "cnb"],
-    ["auto", "zh-CN", "cnb"],
+    ["auto", "zh", "github"],
+    ["auto", "zh-CN", "github"],
     ["auto", "en", "github"],
     ["auto", "ko", "github"],
-    [undefined, "zh", "cnb"],
+    [undefined, "zh", "github"],
     ["github", "zh", "github"],
-    ["cnb", "en", "cnb"],
+    ["cnb", "en", "github"],
     ["bogus", "en", "github"],
   ])("%s with the %s UI uses %s", (setting, locale, expected) => {
     withSettings(setting, locale);
@@ -482,12 +486,12 @@ describe("updateSource", () => {
   });
 
   it("is passed to the check and the install", async () => {
-    withSettings("cnb", "en");
+    withSettings("cnb", "zh");
     void checkForUpdates();
-    expect(appCheckUpdate).toHaveBeenCalledWith("cnb");
+    expect(appCheckUpdate).toHaveBeenCalledWith("github");
     check.resolve(ok({ enabled: true, update: null }));
     void installUpdate("0.1.22");
-    expect(appInstallUpdate.mock.calls.at(-1)![0]).toBe("cnb");
+    expect(appInstallUpdate.mock.calls.at(-1)![0]).toBe("github");
     install.resolve(ok(null));
     await tick();
   });

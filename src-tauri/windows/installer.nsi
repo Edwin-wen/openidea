@@ -403,7 +403,7 @@ FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_DIRECTORY
 
-; 5b. Explorer context menu page (opt-in, unchecked by default)
+; 5b. Explorer context menu page (included by default; /NOCONTEXTMENU opts out)
 Var ContextMenuCheckbox
 Page custom ContextMenuPage ContextMenuPageLeave
 
@@ -575,14 +575,15 @@ Function .onInit
     !insertmacro MULTIUSER_INIT
   !endif
 
-  ; Explorer context menu is opt-in: silently off unless `/CONTEXTMENU` is passed,
-  ; and an in-place update keeps the previous choice (the entries already exist).
-  StrCpy $ContextMenuState 0
-  ${GetOptions} $CMDLINE "/CONTEXTMENU" $0
+  ; Explorer context menu is on by default; `/NOCONTEXTMENU` opts out. An in-place
+  ; update keeps the previous choice by checking whether the entries already exist.
+  StrCpy $ContextMenuState 1
+  ${GetOptions} $CMDLINE "/NOCONTEXTMENU" $0
   ${IfNot} ${Errors}
-    StrCpy $ContextMenuState 1
+    StrCpy $ContextMenuState 0
   ${EndIf}
   ${If} $UpdateMode = 1
+    StrCpy $ContextMenuState 0
     ReadRegStr $0 SHCTX "Software\Classes\Directory\shell\OpenIDEA" ""
     ${If} $0 != ""
       StrCpy $ContextMenuState 1
@@ -760,11 +761,15 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\OpenIDEA" "" "Open with ${PRODUCTNAME}"
     WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\OpenIDEA" "Icon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
     WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\OpenIDEA\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%V$\""
+    WriteRegStr SHCTX "Software\Classes\Drive\shell\OpenIDEA" "" "Open with ${PRODUCTNAME}"
+    WriteRegStr SHCTX "Software\Classes\Drive\shell\OpenIDEA" "Icon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+    WriteRegStr SHCTX "Software\Classes\Drive\shell\OpenIDEA\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   ${Else}
     ; Reinstall with the option cleared: drop entries left by a previous install.
     DeleteRegKey SHCTX "Software\Classes\Directory\shell\OpenIDEA"
     DeleteRegKey SHCTX "Software\Classes\*\shell\OpenIDEA"
     DeleteRegKey SHCTX "Software\Classes\Directory\Background\shell\OpenIDEA"
+    DeleteRegKey SHCTX "Software\Classes\Drive\shell\OpenIDEA"
   ${EndIf}
 
   ; Create uninstaller
@@ -908,6 +913,11 @@ Section Uninstall
     DeleteRegKey SHCTX "Software\Classes\Directory\shell\OpenIDEA"
     DeleteRegKey SHCTX "Software\Classes\*\shell\OpenIDEA"
     DeleteRegKey SHCTX "Software\Classes\Directory\Background\shell\OpenIDEA"
+    DeleteRegKey SHCTX "Software\Classes\Drive\shell\OpenIDEA"
+    ; Release builds refresh these per-user entries at startup; remove them on uninstall too.
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\OpenIDEA"
+    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\OpenIDEA"
+    DeleteRegKey HKCU "Software\Classes\Drive\shell\OpenIDEA"
   ${EndIf}
 
   ; Delete uninstaller

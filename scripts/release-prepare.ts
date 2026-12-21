@@ -1,21 +1,17 @@
 /**
- * Prepares the release commit: `pnpm release:prepare 0.1.38` sets the app version in
- * Cargo.toml, package.json and src-tauri/tauri.conf.json, refreshes Cargo.lock, and,
- * when wit/ carries a newer plugin API than the released snapshot, copies wit/*.wit
- * over sdk/rust/openidea-plugin/tests/api/released/ (the release workflow refuses a
- * tag whose wit/ and snapshot versions differ). Commit the result as `chore: v<version>`.
+ * Prepares the release commit: `pnpm release:prepare 0.1.62` sets the app version in
+ * Cargo.toml, package.json and src-tauri/tauri.conf.json and refreshes Cargo.lock.
+ * Commit the result as `chore: v<version>`, then push a v<version> tag to release it.
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const SNAPSHOT = "sdk/rust/openidea-plugin/tests/api/released";
-
-/** `0.1.38` from `0.1.38` or `v0.1.38`; throws for anything else. */
+/** `0.1.62` from `0.1.62` or `v0.1.62`; throws for anything else. */
 export function parseVersion(arg: string | undefined): string {
   const version = arg?.replace(/^v/, "");
-  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`expected a version like 0.1.38, got ${arg}`);
+  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`expected a version like 0.1.62, got ${arg}`);
   return version;
 }
 
@@ -53,28 +49,6 @@ export function setJsonVersion(json: string, version: string): string {
   return json.replace(`"version": "${current}"`, `"version": "${version}"`);
 }
 
-/** `1.2.0` from a `package openidea:plugin@1.2.0;` line. */
-export function apiVersion(wit: string): string {
-  const match = /^package openidea:plugin@([^;]+);$/m.exec(wit);
-  if (!match) throw new Error("no `package openidea:plugin@…;` line");
-  return match[1]!;
-}
-
-/**
- * Copies `wit/*.wit` over the snapshot when wit/ declares another API version, and
- * returns the versions; leaves the snapshot alone otherwise (no API change to release).
- */
-export function syncApiSnapshot(root: string): { from: string; to: string; copied: boolean } {
-  const wit = join(root, "wit");
-  const snapshot = join(root, SNAPSHOT);
-  const to = apiVersion(readFileSync(join(wit, "plugin.wit"), "utf8"));
-  const from = apiVersion(readFileSync(join(snapshot, "plugin.wit"), "utf8"));
-  if (from === to) return { from, to, copied: false };
-  for (const file of readdirSync(snapshot)) if (file.endsWith(".wit")) rmSync(join(snapshot, file));
-  for (const file of readdirSync(wit)) if (file.endsWith(".wit")) copyFileSync(join(wit, file), join(snapshot, file));
-  return { from, to, copied: true };
-}
-
 export function edit(path: string, change: (text: string) => string) {
   const before = readFileSync(path, "utf8");
   const after = change(before);
@@ -94,14 +68,7 @@ function main() {
   const cargo = spawnSync("cargo", ["update", "--workspace"], { cwd: root, stdio: "inherit" });
   if (cargo.status !== 0) throw new Error("cargo update --workspace failed");
   console.log(`version ${current} -> ${version} (Cargo.toml, Cargo.lock, package.json, tauri.conf.json)`);
-
-  const api = syncApiSnapshot(root);
-  console.log(
-    api.copied
-      ? `plugin API ${api.from} -> ${api.to}: copied wit/*.wit to ${SNAPSHOT}/`
-      : `plugin API ${api.to}: unchanged since the last release`,
-  );
-  console.log(`next: commit as "chore: v${version}", then tag v${version}`);
+  console.log(`next: commit as "chore: v${version}", then push tag v${version}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
